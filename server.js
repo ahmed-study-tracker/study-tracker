@@ -12,6 +12,9 @@ const PORT = Number(process.env.PORT || 3000);
 const DEFAULT_TZ = 'Africa/Cairo';
 const BLOCK = 'مينفعش، الدولارات اللي في الجلسة دي اتصرفت على حاجات اشتريتها. لو اتمسحت أو اتقلّت هيبقى رصيدك بالسالب. اجمع دولارات أكتر الأول.';
 
+// A running timer counts as "studying now" for 16 hours at most (the daily target cap). After that, a forgotten timer stops showing as live.
+const LIVE_MAX_MS = 16 * 3600000;
+const isLive = (run, now) => !!run && now - run >= 0 && now - run < LIVE_MAX_MS;
 let skew = 0;
 export const clock = () => Date.now() + skew;
 // Test hook only: lets tests move the clock forward. Ignored in production.
@@ -521,13 +524,14 @@ export async function createApp(db) {
                  FROM study_sessions WHERE deleted_at IS NULL GROUP BY user_id) t ON t.user_id = u.id
       WHERE ($2 = '' OR lower(u.username) LIKE '%' || $2 || '%' OR lower(u.display_name) LIKE '%' || $2 || '%')
       ORDER BY week DESC, total DESC, u.id ASC LIMIT 100`, [ws, qs]);
-    res.json({ weekStart: ws, people: rows.map(r => { const s = JSON.parse(r.data); return { username: r.username, displayName: r.display_name, photoV: Number(r.photo_v) || 0, totalMs: r.total, weekMs: r.week, studiedDays: r.days, look: s.look, equip: s.equip, running: !!s.run }; }) });
+    res.json({ weekStart: ws, people: rows.map(r => { const s = JSON.parse(r.data); return { username: r.username, displayName: r.display_name, photoV: Number(r.photo_v) || 0, totalMs: r.total, weekMs: r.week, studiedDays: r.days, look: s.look, equip: s.equip, running: isLive(s.run, now), since: isLive(s.run, now) ? s.run : null, subject: isLive(s.run, now) ? (s.subject || '') : '' }; }), now });
   }));
   app.get('/api/profile/:username', wrap(async (req, res) => {
     const [u] = await db.query('SELECT id FROM users WHERE username = $1', [String(req.params.username).toLowerCase()]);
     if (!u) throw new HttpError(404, 'مفيش حد بالاسم ده.');
     const viewer = await authUser(req);
     const view = await db.tx(async q => { await q('SELECT pg_advisory_xact_lock($1)', [u.id]); return buildView(await loadUser(q, u.id, clock()), { mine: false }); });
+    if (view.running && !isLive(view.running.since, view.now)) view.running = null;
     view.isMe = viewer === u.id;
     res.json({ view });
   }));
@@ -559,7 +563,7 @@ export async function createApp(db) {
       const mine = new Map(sums.filter(x => x.user_id === r.id).map(x => [x.day, x.ms]));
       if (st.run) for (const p of split(st.run, now, tz)) mine.set(p.day, (mine.get(p.day) || 0) + p.end - p.start);
       let week = 0; for (const [k, ms] of mine) if (k >= ws) week += ms;
-      return { userId: r.id, username: r.username, displayName: r.display_name, photoV: Number(r.photo_v) || 0, studying: !!st.run, subject: st.run ? st.subject : '', since: st.run || null, todayMs: mine.get(today) || 0, weekMs: week, look: st.look, equip: st.equip };
+      return { userId: r.id, username: r.username, displayName: r.display_name, photoV: Number(r.photo_v) || 0, studying: isLive(st.run, now), subject: isLive(st.run, now) ? st.subject : '', since: isLive(st.run, now) ? st.run : null, todayMs: mine.get(today) || 0, weekMs: week, look: st.look, equip: st.equip };
     });
   }
   const msgOut = (r, uid, ownerId) => ({ id: r.id, userId: r.user_id, username: r.username, displayName: r.display_name, photoV: Number(r.photo_v) || 0, at: r.created_at, deleted: !!r.deleted_at, body: r.deleted_at ? '' : r.body, mine: r.user_id === uid });
