@@ -83,7 +83,7 @@ function closeDays(state, today, days) {
 }
 
 async function loadUser(q, userId, now) {
-  const [u] = await q('SELECT id, username, display_name, tz, created_at, photo_v FROM users WHERE id = $1', [userId]);
+  const [u] = await q('SELECT id, username, display_name, tz, created_at, photo_v, is_admin FROM users WHERE id = $1', [userId]);
   if (!u) return null;
   const tz = validTz(u.tz) ? u.tz : DEFAULT_TZ;
   const today = dayKey(now, tz);
@@ -100,6 +100,10 @@ async function loadUser(q, userId, now) {
 const saveState = (ctx) => ctx.q(`UPDATE user_state SET data = $2 WHERE user_id = $1`, [ctx.id, JSON.stringify(ctx.state)]);
 
 // ---------- view ----------
+const ENV_LIST = (name, dflt) => new Set(String(process.env[name] ?? dflt).toLowerCase().split(',').map(x => x.trim()).filter(Boolean));
+const ADMIN_ENV = ENV_LIST('ADMIN_USERNAMES', '');
+const PROTECTED_ENV = ENV_LIST('PROTECTED_USERNAMES', 'ahmed');
+
 async function buildView(ctx, { mine }) {
   const { q, state, days, tz, today, now, user } = ctx;
   const earned = earnedOf(days);
@@ -122,7 +126,7 @@ async function buildView(ctx, { mine }) {
   const nb = nextBoundary(now, tz);
   const view = {
     now, tz, today, nextBoundary: nb,
-    user: { username: user.username, displayName: user.display_name, joined: user.created_at, photoV: Number(user.photo_v) || 0 },
+    user: { username: user.username, displayName: user.display_name, joined: user.created_at, photoV: Number(user.photo_v) || 0, admin: !!user.is_admin || ADMIN_ENV.has(String(user.username).toLowerCase()) },
     running: state.run ? { since: state.run, subject: state.subject } : null,
     todayMs: days.get(today)?.ms || 0,
     allMs: [...days.values()].reduce((a, d) => a + d.ms, 0),
@@ -199,8 +203,18 @@ export async function createApp(db) {
   async function authUser(req) {
     const tok = readCookie(req, 'sid');
     if (!tok) return null;
-    const [r] = await db.query('SELECT user_id FROM auth_tokens WHERE token_hash = $1 AND expires_at > $2', [hashToken(tok), clock()]);
-    return r ? r.user_id : null;
+    const [r] = await db.query('SELECT t.user_id, u.blocked_at FROM auth_tokens t JOIN users u ON u.id = t.user_id WHERE t.token_hash = $1 AND t.expires_at > $2', [hashToken(tok), clock()]);
+    if (!r) return null;
+    if (r.blocked_at) throw new HttpError(403, 'حسابك موقوف. كلم إدارة التطبيق.');
+    return r.user_id;
+  }
+  const isAdminRow = u => !!u && (u.is_admin === true || ADMIN_ENV.has(String(u.username).toLowerCase()));
+  const isProtected = u => !!u && PROTECTED_ENV.has(String(u.username).toLowerCase());
+  async function needAdmin(req) {
+    const uid = await needUser(req);
+    const [u] = await db.query('SELECT username, is_admin FROM users WHERE id = $1', [uid]);
+    if (!isAdminRow(u)) throw new HttpError(403, 'الصفحة دي للإدارة بس.');
+    return uid;
   }
   function setSession(req, res, token, maxAgeMs) {
     const secure = PROD || req.secure;
@@ -274,9 +288,10 @@ export async function createApp(db) {
   app.post('/api/login', wrap(async (req, res) => {
     const username = String(req.body.username || '').trim().toLowerCase();
     limit(`login:${req.ip}:${username}`, 8, 15 * 60000);
-    const [u] = await db.query('SELECT id, pw_hash FROM users WHERE username = $1', [username]);
+    const [u] = await db.query('SELECT id, pw_hash, blocked_at FROM users WHERE username = $1', [username]);
     const ok = u ? checkPw(String(req.body.password || ''), u.pw_hash) : (checkPw('x', 'scrypt$00$00'), false);
     if (!ok) throw new HttpError(401, 'اسم المستخدم أو الباسورد غلط.');
+    if (u.blocked_at) throw new HttpError(403, 'حسابك موقوف. كلم إدارة التطبيق.');
     await startSession(req, res, u.id);
     res.json({ ok: true });
   }));
@@ -428,19 +443,30 @@ export async function createApp(db) {
     return { b64: m[1], w: dim(b.w), h: dim(b.h) };
   }
   const VOICE_MAX_B64 = 2500000; // about 1.8 MB, roughly two minutes of opus
-  const VOICE_TYPES = { 'audio/webm': [0x1a, 0x45, 0xdf, 0xa3], 'audio/ogg': [0x4f, 0x67, 0x67, 0x53], 'audio/mp4': null, 'audio/mpeg': [0x49, 0x44, 0x33] };
+  // iPhone Safari records audio/mp4 (AAC). Android and desktop Chrome record webm.
+  // We trust the bytes, not the label the browser puts on them: some Safari builds
+  // claim a type they do not actually produce, and that used to leave notes that
+  // nobody could play. Everything is stored with the type the bytes really are.
+  const sniffAudio = buf => {
+    if (!buf || buf.length < 12) return null;
+    const at = (o, n) => buf.slice(o, o + n).toString('latin1');
+    if (at(4, 4) === 'ftyp') return 'audio/mp4';
+    if (buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) return 'audio/webm';
+    if (at(0, 4) === 'OggS') return 'audio/ogg';
+    if (at(0, 3) === 'ID3') return 'audio/mpeg';
+    if (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0) return 'audio/mpeg';
+    if (at(0, 4) === 'RIFF' && at(8, 4) === 'WAVE') return 'audio/wav';
+    return null;
+  };
   function readMsgAudio(b) {
     if (!b || b.audio === undefined || b.audio === null || b.audio === '') return null;
-    const m = /^data:(audio\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/.exec(String(b.audio));
+    const m = /^data:([a-z0-9.+\/-]+)(?:;[^,]*)?;base64,([A-Za-z0-9+/=]+)$/i.exec(String(b.audio));
     if (!m) throw bad('التسجيل ده مش صوت. جرب تسجل تاني.');
-    const mime = m[1].toLowerCase();
-    if (!(mime in VOICE_TYPES)) throw bad('صيغة الصوت دي مش مدعومة. جرب تسجل تاني.');
     if (m[2].length > VOICE_MAX_B64) throw bad('التسجيل طويل أوي. خليه دقيقتين بالكتير.');
     const buf = Buffer.from(m[2], 'base64');
-    if (buf.length < 200) throw bad('التسجيل قصير أوي.');
-    const magic = VOICE_TYPES[mime];
-    if (magic && !magic.every((v, i) => buf[i] === v)) throw bad('ملف الصوت ده مش سليم.');
-    if (mime === 'audio/mp4' && buf.slice(4, 8).toString('latin1') !== 'ftyp') throw bad('ملف الصوت ده مش سليم.');
+    if (buf.length < 200) throw bad('التسجيل قصير أوي، جرب تسجل تاني.');
+    const mime = sniffAudio(buf);
+    if (!mime) throw bad('ملف الصوت ده مش سليم. جرب تسجل تاني.');
     const ms = Math.max(0, Math.min(180000, Math.round(Number(b.ms) || 0)));
     return { b64: m[2], mime, ms };
   }
@@ -699,15 +725,36 @@ export async function createApp(db) {
     res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
     res.send(Buffer.from(m.photo, 'base64'));
   }));
+  const sendMedia = (req, res, buf, mime) => {
+    res.setHeader('Content-Type', mime);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+    res.setHeader('Accept-Ranges', 'bytes');
+    const range = req.headers.range;
+    const rm = range && /^bytes=(\d*)-(\d*)$/.exec(String(range).trim());
+    if (!rm) {
+      res.setHeader('Content-Length', buf.length);
+      return res.end(buf);
+    }
+    let start = rm[1] === '' ? null : Number(rm[1]);
+    let end = rm[2] === '' ? null : Number(rm[2]);
+    if (start === null) { start = Math.max(0, buf.length - (end || 0)); end = buf.length - 1; }
+    else if (end === null || end >= buf.length) end = buf.length - 1;
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= buf.length) {
+      res.status(416); res.setHeader('Content-Range', `bytes */${buf.length}`);
+      return res.end();
+    }
+    res.status(206);
+    res.setHeader('Content-Range', `bytes ${start}-${end}/${buf.length}`);
+    res.setHeader('Content-Length', end - start + 1);
+    res.end(buf.subarray(start, end + 1));
+  };
   app.get('/api/groups/:id/messages/:mid/audio', wrap(async (req, res) => {
     const uid = await needUser(req);
     const g = await membership(db.query, req.params.id, uid);
     const [m] = await db.query('SELECT audio, audio_mime FROM group_messages WHERE id = $1 AND group_id = $2 AND deleted_at IS NULL', [Number(req.params.mid), g.id]);
     if (!m || !m.audio) throw new HttpError(404, 'مفيش تسجيل.');
-    res.setHeader('Content-Type', m.audio_mime || 'audio/webm');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
-    res.send(Buffer.from(m.audio, 'base64'));
+    sendMedia(req, res, Buffer.from(m.audio, 'base64'), m.audio_mime || 'audio/mp4');
   }));
   // Only the sender can change what they wrote; the text is kept with an "edited" mark.
   app.post('/api/groups/:id/messages/:mid/edit', wrap(async (req, res) => {
@@ -920,12 +967,72 @@ export async function createApp(db) {
     const uid = await needUser(req);
     const [m] = await db.query('SELECT audio, audio_mime FROM dm_messages WHERE id = $1 AND deleted_at IS NULL AND (from_id = $2 OR to_id = $2)', [Number(req.params.mid), uid]);
     if (!m || !m.audio) throw new HttpError(404, 'مفيش تسجيل.');
-    res.setHeader('Content-Type', m.audio_mime || 'audio/webm');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
-    res.send(Buffer.from(m.audio, 'base64'));
+    sendMedia(req, res, Buffer.from(m.audio, 'base64'), m.audio_mime || 'audio/mp4');
   }));
-  app.get(['/', '/character', '/log', '/people', '/account', '/groups', '/friends', '/m/:name', '/g/:id', '/g/:id/chat', '/join/:code', '/u/:name'], (req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.sendFile(path.join(__dirname, 'public', 'index.html')); });
+  // ---------- admin: see every account and control it ----------
+  const adminUser = async username => {
+    const [u] = await db.query('SELECT id, username, display_name, is_admin, blocked_at FROM users WHERE username = $1', [String(username || '').trim().toLowerCase()]);
+    if (!u) throw new HttpError(404, 'المستخدم ده مش موجود.');
+    return u;
+  };
+  app.get('/api/admin/users', wrap(async (req, res) => {
+    const uid = await needAdmin(req);
+    const qq = String(req.query.q || '').trim().slice(0, 40);
+    const rows = await db.query(`SELECT u.id, u.username, u.display_name, u.created_at, u.is_admin, u.blocked_at, u.blocked_reason,
+      (SELECT max(s.end_ms) FROM study_sessions s WHERE s.user_id = u.id) AS last_study,
+      (SELECT max(m.created_at) FROM group_messages m WHERE m.user_id = u.id) AS last_group,
+      (SELECT max(d.created_at) FROM dm_messages d WHERE d.from_id = u.id) AS last_dm,
+      (SELECT max(t.created_at) FROM auth_tokens t WHERE t.user_id = u.id) AS last_login,
+      (SELECT count(*)::int FROM group_members gm WHERE gm.user_id = u.id) AS groups
+      FROM users u WHERE ($1 = '' OR u.username ILIKE $2 OR u.display_name ILIKE $2) ORDER BY u.created_at DESC LIMIT 200`, [qq, `%${qq}%`]);
+    res.json({
+      now: clock(), me: uid,
+      users: rows.map(r => ({
+        id: r.id, username: r.username, displayName: r.display_name, joined: r.created_at,
+        admin: isAdminRow(r), blocked: !!r.blocked_at, blockedReason: r.blocked_reason || '',
+        protectedUser: isProtected(r), lastAt: Math.max(Number(r.last_study) || 0, Number(r.last_group) || 0, Number(r.last_dm) || 0, Number(r.last_login) || 0),
+        groups: r.groups || 0,
+      })),
+    });
+  }));
+  app.post('/api/admin/block', wrap(async (req, res) => {
+    const uid = await needAdmin(req);
+    const u = await adminUser(req.body.username);
+    if (u.id === uid) throw bad('مينفعش تحظر نفسك.');
+    if (isAdminRow(u)) throw bad('مينفعش تحظر أدمن تاني. شيل صلاحية الأدمن الأول.');
+    if (isProtected(u)) throw bad('الحساب ده محمي ومينفعش يتحظر.');
+    const reason = cleanText(req.body.reason, 200);
+    await db.tx(async q => {
+      await q('UPDATE users SET blocked_at = $2, blocked_reason = $3, blocked_by = $4 WHERE id = $1', [u.id, clock(), reason, uid]);
+      await q('DELETE FROM auth_tokens WHERE user_id = $1', [u.id]);
+    });
+    res.json({ ok: true, message: 'الحساب اتحظر.' });
+  }));
+  app.post('/api/admin/unblock', wrap(async (req, res) => {
+    await needAdmin(req);
+    const u = await adminUser(req.body.username);
+    await db.query('UPDATE users SET blocked_at = NULL, blocked_reason = NULL, blocked_by = NULL WHERE id = $1', [u.id]);
+    res.json({ ok: true, message: 'الحساب اشتغل تاني.' });
+  }));
+  app.post('/api/admin/role', wrap(async (req, res) => {
+    const uid = await needAdmin(req);
+    const u = await adminUser(req.body.username);
+    const on = !!req.body.admin;
+    if (!on && u.id === uid) throw bad('مينفعش تشيل صلاحية الأدمن من نفسك.');
+    if (!on) {
+      const [{ n }] = await db.query('SELECT count(*)::int AS n FROM users WHERE is_admin = TRUE');
+      if (n <= 1 && isAdminRow(u)) throw bad('لازم يفضل أدمن واحد على الأقل.');
+    }
+    await db.query('UPDATE users SET is_admin = $2 WHERE id = $1', [u.id, on]);
+    res.json({ ok: true, message: on ? 'بقى أدمن.' : 'شيلنا صلاحية الأدمن.' });
+  }));
+  app.post('/api/admin/logout', wrap(async (req, res) => {
+    await needAdmin(req);
+    const u = await adminUser(req.body.username);
+    await db.query('DELETE FROM auth_tokens WHERE user_id = $1', [u.id]);
+    res.json({ ok: true, message: 'طلعناه من كل الأجهزة.' });
+  }));
+  app.get(['/', '/character', '/log', '/people', '/account', '/groups', '/friends', '/m/:name', '/g/:id', '/g/:id/chat', '/join/:code', '/u/:name', '/admin'], (req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.sendFile(path.join(__dirname, 'public', 'index.html')); });
   app.use('/api', (req, res) => res.status(404).json({ error: 'مش موجود.' }));
   app.use((err, req, res, next) => {
     if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
