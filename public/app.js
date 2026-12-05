@@ -149,6 +149,7 @@ const moneyLines = v => `كسبت ${ar(v.earned)} دولار · صرفت ${ar(v.
 function shell(inner, active) {
   const v = S.view;
   const tabs = v ? [['/', 'المذاكرة'], ['/character', 'الشخصية'], ['/log', 'السجل'], ['/groups', 'الجروبات'], ['/friends', 'الأصدقاء'], ['/account', 'حسابي']] : [['/', 'دخول']];
+  if (v && v.user && v.user.admin) tabs.push(['/admin', 'الإدارة']);
   return `<header class="top"><h1>عداد المذاكرة</h1>${v ? `<span class="chip">معايا <span class="js-balance">${ar(v.balance)}</span> دولار</span>` : ''}</header>${inner}<nav class="tabs" aria-label="التنقل"><div class="in">${tabs.map(([p, l]) => `<a href="${p}" data-link ${active === p ? 'aria-current="page"' : ''}>${p === '/friends' ? `<span class="ni"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><circle cx="17" cy="9" r="2.4"/><path d="M17 14.4c2.3 0 4 1.6 4 4.1"/></svg><i class="badge" id="msgbadge"${S.unread ? '' : ' hidden'}>${ar(S.unread || 0)}</i></span>` : ''}${l}</a>`).join('')}</div></nav>`;
 }
 function recoveryScreen() {
@@ -394,6 +395,7 @@ function pageFor(route) {
   if (!v) return [null, '/'];
   if (route.name === 'friends') return [friendsPage(), '/friends'];
   if (route.name === 'dm') return [dmPage(), '/friends'];
+  if (route.name === 'admin' && v) return [adminPage(), '/admin'];
   if (route.name === 'character') return [characterPage(), '/character'];
   if (route.name === 'log') return [logPage(), '/log'];
   if (route.name === 'account') return [accountPage(), '/account'];
@@ -471,6 +473,7 @@ function parseRoute(p) {
   if (p === '/account') return { name: 'account' };
   if (p === '/groups') return { name: 'groups' };
   if (p === '/friends') return { name: 'friends' };
+  if (p === '/admin') return { name: 'admin' };
   const dmm = p.match(/^\/m\/([^/]+)$/); if (dmm) return { name: 'dm', user: decodeURIComponent(dmm[1]) };
   let gm = p.match(/^\/g\/(\d+)\/chat$/); if (gm) return { name: 'groupchat', id: Number(gm[1]) };
   gm = p.match(/^\/g\/(\d+)$/); if (gm) return { name: 'group', id: Number(gm[1]) };
@@ -489,6 +492,12 @@ async function go(path, push = true) {
     S.ui.profile = null; render();
     try { S.ui.profile = (await api('GET', `/api/profile/${encodeURIComponent(S.route.user)}`)).view; } catch (e) { S.ui.profile = { error: e.message }; }
     if (S.route.name === 'profile') render();
+    return;
+  }
+  if (S.route.name === 'admin' && S.view) {
+    S.ui.admin = null; render();
+    try { S.ui.admin = await api('GET', '/api/admin/users' + (S.ui.adminQ ? `?q=${encodeURIComponent(S.ui.adminQ)}` : '')); } catch (e) { S.ui.admin = { error: e.message }; }
+    if (S.route.name === 'admin') render();
     return;
   }
   if (S.route.name === 'friends' && S.view) {
@@ -573,6 +582,11 @@ document.addEventListener('submit', async e => {
   }
   else if (f === 'mkgroup') { try { const r = await api('POST', '/api/groups', fd); go(`/g/${r.id}`); } catch (err) { toast(err.message, true); } }
   else if (f === 'joingroup') { try { const r = await api('POST', '/api/groups/join', fd); go(`/g/${r.id}`); } catch (err) { toast(err.message, true); } }
+  else if (f === 'admsearch') {
+    e.preventDefault(); S.ui.adminQ = e.target.elements.q.value.trim(); S.ui.admin = null; render();
+    try { S.ui.admin = await api('GET', '/api/admin/users' + (S.ui.adminQ ? `?q=${encodeURIComponent(S.ui.adminQ)}` : '')); } catch (err) { S.ui.admin = { error: err.message }; }
+    if (S.route.name === 'admin') render();
+  }
   else if (f === 'gedit') {
     const G = S.ui.group; const id = Number(e.target.dataset.id); const body = e.target.elements.body.value;
     if (!G || !body.trim()) return;
@@ -616,6 +630,11 @@ document.addEventListener('click', async e => {
       try { await api('POST', `/api/dm/${encodeURIComponent(U.dm.user)}/messages/${Number(d.id)}/delete`, {}); const m = U.dm.msgs.find(x => x.id === Number(d.id)); if (m) { m.deleted = true; m.body = ''; m.photo = false; m.audio = false; } const el = document.getElementById('dmlist'); if (el) el.innerHTML = dmHtml(U.dm); toast('اتمسحت.'); } catch (err) { toast(err.message, true); }
       return;
     }
+    case 'adm-block': { const r = prompt('سبب الحظر (اختياري):'); try { const out = await api('POST', '/api/admin/block', { username: d.u, reason: r || '' }); toast(out.message || 'اتحظر.'); await adminReload(); } catch (err) { toast(err.message, true); } return; }
+    case 'adm-unblock': try { const out = await api('POST', '/api/admin/unblock', { username: d.u }); toast(out.message || 'اتفك الحظر.'); await adminReload(); } catch (err) { toast(err.message, true); } return;
+    case 'adm-out': if (!confirm(`نطلّع ${d.u} من كل الأجهزة؟`)) return; try { const out = await api('POST', '/api/admin/logout', { username: d.u }); toast(out.message || 'خرج.'); } catch (err) { toast(err.message, true); } return;
+    case 'adm-grant': try { const out = await api('POST', '/api/admin/role', { username: d.u, admin: true }); toast(out.message || 'بقى أدمن.'); await adminReload(); } catch (err) { toast(err.message, true); } return;
+    case 'adm-revoke': if (!confirm(`تشيل صلاحية الأدمن من ${d.u}؟`)) return; try { const out = await api('POST', '/api/admin/role', { username: d.u, admin: false }); toast(out.message || 'اتشالت.'); await adminReload(); } catch (err) { toast(err.message, true); } return;
     case 'rec': startRec(d.kind); return;
     case 'reccancel': stopRec(false); return;
     case 'authmode': U.authMode = d.v; U.err = ''; return render();
@@ -792,18 +811,47 @@ function finishRec() {
   paintRec(r.kind, false);
   if (r.cancel) return;
   const ms = Date.now() - r.t0;
-  const blob = new Blob(r.chunks, { type: r.mr.mimeType || 'audio/webm' });
-  if (ms < 900 || blob.size < 1200) return toast('التسجيل قصير أوي، دوس واتكلم شوية.', true);
-  if (blob.size > 1700000) return toast('التسجيل طويل أوي. خليه دقيقتين بالكتير.', true);
-  const fr = new FileReader();
-  fr.onload = () => {
-    const clean = String(fr.result).replace(/^data:([^;,]+)(;[^,]*)?;base64,/, (m0, mime) => 'data:' + mime + ';base64,');
-    sendVoice(r.kind, clean, ms);
-  };
-  fr.onerror = () => toast('مقدرناش نجهز التسجيل.', true);
-  fr.readAsDataURL(blob);
+  const parts = r.chunks.filter(c => c && c.size);
+  const size = parts.reduce((a, c) => a + c.size, 0);
+  if (!size) return toast('التسجيل طلع فاضي. جرّب تسجل تاني، واتكلم بعد ما المايك يبدأ.', true);
+  if (ms < 900) return toast('التسجيل قصير أوي، دوس واتكلم شوية.', true);
+  if (size > 1700000) return toast('التسجيل طويل أوي. خليه دقيقتين بالكتير.', true);
+  // iPhone Safari says audio/mp4, Android and desktop Chrome say webm. Read the
+  // first bytes so the type we send is the type the audio really is.
+  readHead(parts[0]).then(tag => {
+    const type = sniffAudioType(tag) || r.mime || 'audio/mp4';
+    const blob = new Blob(parts, { type });
+    const fr = new FileReader();
+    fr.onload = () => {
+      const clean = String(fr.result).replace(/^data:([^;,]+)(;[^,]*)?;base64,/, (m0, mime) => 'data:' + mime + ';base64,');
+      sendVoice(r.kind, clean, ms);
+    };
+    fr.onerror = () => toast('مقدرناش نجهز التسجيل.', true);
+    fr.readAsDataURL(blob);
+  });
 }
-function stopRec(send) { if (!rec) return; rec.cancel = !send; try { rec.mr.stop(); } catch { finishRec(); } }
+function readHead(blob) {
+  return blob.slice(0, 12).arrayBuffer().then(b => new Uint8Array(b)).catch(() => null);
+}
+function sniffAudioType(b) {
+  if (!b || b.length < 12) return null;
+  const s = i => String.fromCharCode(b[i], b[i + 1], b[i + 2], b[i + 3]);
+  if (s(4) === 'ftyp') return 'audio/mp4';
+  if (b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return 'audio/webm';
+  if (s(0) === 'OggS') return 'audio/ogg';
+  if (s(0) === 'ID3') return 'audio/mpeg';
+  if (b[0] === 0xff && (b[1] & 0xe0) === 0xe0) return 'audio/mpeg';
+  if (s(0) === 'RIFF') return 'audio/wav';
+  return null;
+}
+function stopRec(send) {
+  if (!rec) return;
+  rec.cancel = !send;
+  // Safari only hands over the audio on stop, and sometimes gives an empty first
+  // chunk, so ask for the last piece before stopping.
+  if (send) { try { rec.mr.requestData(); } catch {} }
+  try { rec.mr.stop(); } catch { finishRec(); }
+}
 async function startRec(kind) {
   if (rec) return stopRec(true);
   if (!navigator.mediaDevices || !window.MediaRecorder) return toast('المتصفح ده مش بيدعم التسجيل. جرب سفاري أو كروم حديث.', true);
@@ -813,15 +861,23 @@ async function startRec(kind) {
     const no = e && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
     return toast(no ? 'المايك مش مسموح بيه. اسمح بالمايك من إعدادات المتصفح وجرب تاني.' : 'مقدرناش نشغل المايك.', true);
   }
-  const types = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'];
-  const mime = types.find(t => window.MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || '';
+  // audio/mp4 first: iPhone Safari records only that, and every other browser can
+  // play it. webm and ogg are the fallbacks for Android and desktop Chrome.
+  const types = ['audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/ogg'];
+  const supported = t => { try { return !!(window.MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)); } catch { return false; } };
+  let mime = types.find(supported) || '';
   let mr;
   try { mr = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream); }
-  catch { stream.getTracks().forEach(t => t.stop()); return toast('مقدرناش نبدأ التسجيل.', true); }
-  rec = { kind, mr, stream, chunks: [], t0: Date.now() };
-  mr.ondataavailable = ev => { if (ev.data && ev.data.size) rec && rec.chunks.push(ev.data); };
+  catch {
+    try { mr = new MediaRecorder(stream); mime = ''; }
+    catch { stream.getTracks().forEach(t => t.stop()); return toast('مقدرناش نبدأ التسجيل.', true); }
+  }
+  rec = { kind, mr, stream, chunks: [], t0: Date.now(), mime: (mr.mimeType || mime || '').split(';')[0] };
+  mr.ondataavailable = ev => { if (ev.data && ev.data.size && rec) rec.chunks.push(ev.data); };
   mr.onstop = () => finishRec();
-  try { mr.start(); } catch { stream.getTracks().forEach(t => t.stop()); rec = null; return toast('مقدرناش نبدأ التسجيل.', true); }
+  // A one second timeslice keeps the chunks coming; on iOS the single chunk at stop
+  // can arrive empty, and then the note would be sent with no sound in it.
+  try { mr.start(1000); } catch { try { mr.start(); } catch { stream.getTracks().forEach(t => t.stop()); rec = null; return toast('مقدرناش نبدأ التسجيل.', true); } }
   rec.cap = setTimeout(() => stopRec(true), 120000);
   paintRec(kind, true);
 }
@@ -851,6 +907,30 @@ function friendBtns(u, state, full) {
   return '';
 }
 const avatarOf = p => p.photoV ? `<img class="pimg" src="/api/photo/${encodeURIComponent(p.username)}?v=${p.photoV}" alt="" width="44" height="44" style="width:44px;height:44px">` : `<div class="pimg ph s44" aria-hidden="true">👤</div>`;
+async function adminReload() {
+  try { S.ui.admin = await api('GET', '/api/admin/users' + (S.ui.adminQ ? `?q=${encodeURIComponent(S.ui.adminQ)}` : '')); } catch (e) { toast(e.message, true); }
+  if (S.route.name === 'admin') render();
+}
+function adminPage() {
+  const A = S.ui.admin;
+  if (!A) return '<p class="loading">جاري التحميل…</p>';
+  if (A.error) return `<section class="card"><h2>الإدارة</h2><p>${esc(A.error)}</p><a class="btn" href="/" data-link>رجوع</a></section>`;
+  const when = ms => ms ? esc(tfmt(ms)) : '—';
+  const rows = A.users.map(u => {
+    const tags = [u.admin ? '<i class="badge mut">أدمن</i>' : '', u.blocked ? '<i class="badge">محظور</i>' : '', u.protectedUser ? '<i class="badge warn">محمي</i>' : ''].join(' ');
+    const acts = [
+      u.blocked ? `<button class="small primary" data-action="adm-unblock" data-u="${esc(u.username)}">رفع الحظر</button>` : (u.admin || u.protectedUser ? '' : `<button class="small danger" data-action="adm-block" data-u="${esc(u.username)}">احظر</button>`),
+      `<button class="small ghost" data-action="adm-out" data-u="${esc(u.username)}">اطلع من كل الأجهزة</button>`,
+      u.id === A.me ? '' : (u.admin ? `<button class="small ghost" data-action="adm-revoke" data-u="${esc(u.username)}">شيل الأدمن</button>` : `<button class="small ghost" data-action="adm-grant" data-u="${esc(u.username)}">خليه أدمن</button>`),
+    ].filter(Boolean).join(' ');
+    return `<div class="prow"><a class="person" href="/u/${encodeURIComponent(u.username)}" data-link>${avatarOf({ username: u.username, displayName: u.displayName, photoV: 0 })}<div class="main"><b>${esc(u.displayName)} ${tags}</b><span class="note">@${esc(u.username)} · سجل ${when(u.joined)} · آخر نشاط ${when(u.lastAt)} · ${ar(u.groups)} جروب</span>${u.blocked && u.blockedReason ? `<span class="note">سبب الحظر: ${esc(u.blockedReason)}</span>` : ''}</div></a><div class="pact">${acts}</div></div>`;
+  }).join('');
+  return `<section class="card"><h2>الإدارة (${ar(A.users.length)})</h2>
+    <form data-form="admsearch" class="chatform"><input type="search" name="q" maxlength="40" autocomplete="off" placeholder="دوّر بالاسم أو اليوزر" aria-label="دوّر" value="${esc(S.ui.adminQ || '')}"><button class="primary" type="submit">دوّر</button></form>
+    <p class="note">الحظر بيقفل الحساب فورًا وبيطلّع صاحبه من كل الأجهزة. الحسابات المحمية والأدمنة مينفعش تتحظر.</p>
+    ${rows || '<p class="note">مفيش نتايج.</p>'}
+  </section>`;
+}
 function friendsPage() {
   const F = S.ui.fr;
   if (!F) return '<p class="loading">جاري التحميل…</p>';
