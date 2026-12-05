@@ -514,6 +514,8 @@ export async function createApp(db) {
   app.get('/api/people', wrap(async (req, res) => {
     const qs = String(req.query.q || '').trim().toLowerCase().slice(0, 40).replace(/[%_]/g, '');
     const now = clock();
+    const viewer = await authUser(req);
+    const frs = viewer ? await db.query('SELECT requester_id, addressee_id, status FROM friendships WHERE requester_id = $1 OR addressee_id = $1', [viewer]) : [];
     const ws = weekStartKey(dayKey(now, DEFAULT_TZ));
     const rows = await db.query(`
       SELECT u.id, u.username, u.display_name, u.photo_v, s.data,
@@ -524,7 +526,7 @@ export async function createApp(db) {
                  FROM study_sessions WHERE deleted_at IS NULL GROUP BY user_id) t ON t.user_id = u.id
       WHERE ($2 = '' OR lower(u.username) LIKE '%' || $2 || '%' OR lower(u.display_name) LIKE '%' || $2 || '%')
       ORDER BY week DESC, total DESC, u.id ASC LIMIT 100`, [ws, qs]);
-    res.json({ weekStart: ws, people: rows.map(r => { const s = JSON.parse(r.data); return { username: r.username, displayName: r.display_name, photoV: Number(r.photo_v) || 0, totalMs: r.total, weekMs: r.week, studiedDays: r.days, look: s.look, equip: s.equip, running: isLive(s.run, now), since: isLive(s.run, now) ? s.run : null, subject: isLive(s.run, now) ? (s.subject || '') : '' }; }), now });
+    res.json({ weekStart: ws, people: rows.map(r => { const s = JSON.parse(r.data); return { username: r.username, displayName: r.display_name, photoV: Number(r.photo_v) || 0, friend: !viewer ? null : viewer === r.id ? 'self' : friendState(frs.find(f => f.requester_id === r.id || f.addressee_id === r.id), viewer), totalMs: r.total, weekMs: r.week, studiedDays: r.days, look: s.look, equip: s.equip, running: isLive(s.run, now), since: isLive(s.run, now) ? s.run : null, subject: isLive(s.run, now) ? (s.subject || '') : '' }; }), now });
   }));
   app.get('/api/profile/:username', wrap(async (req, res) => {
     const [u] = await db.query('SELECT id FROM users WHERE username = $1', [String(req.params.username).toLowerCase()]);
@@ -533,6 +535,7 @@ export async function createApp(db) {
     const view = await db.tx(async q => { await q('SELECT pg_advisory_xact_lock($1)', [u.id]); return buildView(await loadUser(q, u.id, clock()), { mine: false }); });
     if (view.running && !isLive(view.running.since, view.now)) view.running = null;
     view.isMe = viewer === u.id;
+    view.friend = !viewer ? null : viewer === u.id ? 'self' : friendState(await friendRow(viewer, u.id), viewer);
     res.json({ view });
   }));
 
@@ -694,7 +697,95 @@ export async function createApp(db) {
 
   // ----- static -----
   app.use(express.static(path.join(__dirname, 'public'), { maxAge: PROD ? '5m' : 0, index: false }));
-  app.get(['/', '/character', '/log', '/people', '/account', '/groups', '/g/:id', '/join/:code', '/u/:name'], (req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.sendFile(path.join(__dirname, 'public', 'index.html')); });
+  // ----- friends and private one-to-one chat (friends only, never public) -----
+  const friendRow = async (a, b) => (await db.query('SELECT id, requester_id, addressee_id, status FROM friendships WHERE (requester_id = $1 AND addressee_id = $2) OR (requester_id = $2 AND addressee_id = $1)', [a, b]))[0];
+  const friendState = (r, me) => !r ? 'none' : r.status === 'accepted' ? 'friends' : (r.requester_id === me ? 'sent' : 'received');
+  async function userByName(name) {
+    const [u] = await db.query('SELECT id, username, display_name, photo_v FROM users WHERE username = $1', [String(name ?? '').toLowerCase().slice(0, 40)]);
+    if (!u) throw new HttpError(404, 'مفيش حد بالاسم ده.');
+    return u;
+  }
+  async function friendOnly(uid, name) {
+    const u = await userByName(name);
+    if (u.id === uid) throw bad('مينفعش تكلم نفسك.');
+    const r = await friendRow(uid, u.id);
+    if (!r || r.status !== 'accepted') throw new HttpError(403, 'لازم تبقوا أصحاب الأول عشان تتكلموا.');
+    return u;
+  }
+  const peerOut = u => ({ username: u.username, displayName: u.display_name, photoV: Number(u.photo_v) || 0 });
+  async function badge(uid) {
+    const [a] = await db.query("SELECT COALESCE(SUM(c), 0)::int AS n FROM (SELECT COUNT(*) AS c FROM dm_messages m JOIN friendships f ON f.status = 'accepted' AND ((f.requester_id = m.from_id AND f.addressee_id = m.to_id) OR (f.requester_id = m.to_id AND f.addressee_id = m.from_id)) LEFT JOIN dm_reads r ON r.user_id = $1 AND r.peer_id = m.from_id WHERE m.to_id = $1 AND m.id > COALESCE(r.last_read_id, 0)) x", [uid]);
+    const [b] = await db.query("SELECT COUNT(*)::int AS n FROM friendships WHERE addressee_id = $1 AND status = 'pending'", [uid]);
+    return { unread: a.n, requests: b.n, total: a.n + b.n };
+  }
+  app.post('/api/friends/request', wrap(async (req, res) => {
+    const uid = await needUser(req); limit(`freq:${uid}`, 30, 3600000);
+    const u = await userByName(req.body?.username);
+    if (u.id === uid) throw bad('مينفعش تضيف نفسك.');
+    const r = await friendRow(uid, u.id);
+    if (r) {
+      if (r.status === 'accepted') return res.json({ state: 'friends' });
+      if (r.requester_id === uid) return res.json({ state: 'sent' });
+      await db.query("UPDATE friendships SET status = 'accepted' WHERE id = $1", [r.id]);
+      return res.json({ state: 'friends', message: 'بقيتوا أصحاب.' });
+    }
+    try { await db.query("INSERT INTO friendships (requester_id, addressee_id, status, created_at) VALUES ($1, $2, 'pending', $3)", [uid, u.id, clock()]); }
+    catch (e) { if (!/unique|duplicate/i.test(String(e.message))) throw e; }
+    res.json({ state: 'sent', message: 'اتبعت طلب الصداقة.' });
+  }));
+  app.post('/api/friends/respond', wrap(async (req, res) => {
+    const uid = await needUser(req); limit(`fresp:${uid}`, 60, 3600000);
+    const u = await userByName(req.body?.username);
+    const r = await friendRow(uid, u.id);
+    if (!r || r.status !== 'pending' || r.addressee_id !== uid) throw bad('مفيش طلب من الشخص ده.');
+    if (req.body?.accept) { await db.query("UPDATE friendships SET status = 'accepted' WHERE id = $1", [r.id]); res.json({ state: 'friends', message: 'بقيتوا أصحاب.' }); }
+    else { await db.query('DELETE FROM friendships WHERE id = $1', [r.id]); res.json({ state: 'none', message: 'اترفض الطلب.' }); }
+  }));
+  app.post('/api/friends/remove', wrap(async (req, res) => {
+    const uid = await needUser(req); limit(`frem:${uid}`, 60, 3600000);
+    const u = await userByName(req.body?.username);
+    const r = await friendRow(uid, u.id);
+    if (r && (r.status === 'accepted' || r.requester_id === uid)) await db.query('DELETE FROM friendships WHERE id = $1', [r.id]);
+    res.json({ state: 'none', message: r && r.status === 'accepted' ? 'اتشال من الأصحاب.' : 'اتلغى الطلب.' });
+  }));
+  app.get('/api/friends', wrap(async (req, res) => {
+    const uid = await needUser(req);
+    const rows = await db.query("SELECT f.requester_id, f.status, f.created_at, u.id AS pid, u.username, u.display_name, u.photo_v FROM friendships f JOIN users u ON u.id = CASE WHEN f.requester_id = $1 THEN f.addressee_id ELSE f.requester_id END WHERE f.requester_id = $1 OR f.addressee_id = $1 ORDER BY f.created_at DESC", [uid]);
+    const accepted = rows.filter(r => r.status === 'accepted');
+    const ids = accepted.map(r => r.pid);
+    const last = ids.length ? await db.query('SELECT DISTINCT ON (peer) peer, body, created_at, from_id FROM (SELECT CASE WHEN from_id = $1 THEN to_id ELSE from_id END AS peer, id, body, created_at, from_id FROM dm_messages WHERE from_id = $1 OR to_id = $1) m WHERE peer = ANY($2) ORDER BY peer, id DESC', [uid, ids]) : [];
+    const unread = ids.length ? await db.query('SELECT m.from_id AS peer, COUNT(*)::int AS n FROM dm_messages m LEFT JOIN dm_reads r ON r.user_id = $1 AND r.peer_id = m.from_id WHERE m.to_id = $1 AND m.id > COALESCE(r.last_read_id, 0) AND m.from_id = ANY($2) GROUP BY m.from_id', [uid, ids]) : [];
+    const friends = accepted.map(r => { const l = last.find(x => x.peer === r.pid); const un = unread.find(x => x.peer === r.pid); return { ...peerOut(r), unread: un ? un.n : 0, last: l ? { body: String(l.body).slice(0, 80), at: l.created_at, mine: l.from_id === uid } : null }; })
+      .sort((a, b) => (b.last ? b.last.at : 0) - (a.last ? a.last.at : 0) || a.displayName.localeCompare(b.displayName));
+    res.json({ friends, incoming: rows.filter(r => r.status === 'pending' && r.requester_id !== uid).map(peerOut), outgoing: rows.filter(r => r.status === 'pending' && r.requester_id === uid).map(peerOut), badge: (await badge(uid)).total, now: clock() });
+  }));
+  app.get('/api/friends/badge', wrap(async (req, res) => { const uid = await needUser(req); res.json(await badge(uid)); }));
+  app.get('/api/dm/:username', wrap(async (req, res) => {
+    const uid = await needUser(req);
+    const peer = await friendOnly(uid, req.params.username);
+    const after = Number(req.query.after || 0), before = Number(req.query.before || 0);
+    const lim = 50;
+    const cond = '((from_id = $1 AND to_id = $2) OR (from_id = $2 AND to_id = $1))';
+    let rows, hasMore = false;
+    if (after > 0) rows = await db.query(`SELECT id, from_id, body, created_at FROM dm_messages WHERE ${cond} AND id > $3 ORDER BY id ASC LIMIT 200`, [uid, peer.id, after]);
+    else {
+      rows = await db.query(`SELECT id, from_id, body, created_at FROM dm_messages WHERE ${cond} ${before > 0 ? 'AND id < $3' : ''} ORDER BY id DESC LIMIT ${lim + 1}`, before > 0 ? [uid, peer.id, before] : [uid, peer.id]);
+      hasMore = rows.length > lim; rows = rows.slice(0, lim).reverse();
+    }
+    const [mx] = await db.query('SELECT COALESCE(MAX(id), 0) AS m FROM dm_messages WHERE from_id = $2 AND to_id = $1', [uid, peer.id]);
+    if (mx.m > 0) await db.query('INSERT INTO dm_reads (user_id, peer_id, last_read_id) VALUES ($1, $2, $3) ON CONFLICT (user_id, peer_id) DO UPDATE SET last_read_id = GREATEST(dm_reads.last_read_id, EXCLUDED.last_read_id)', [uid, peer.id, mx.m]);
+    res.json({ peer: peerOut(peer), messages: rows.map(r => ({ id: r.id, mine: r.from_id === uid, body: r.body, at: r.created_at })), hasMore, now: clock() });
+  }));
+  app.post('/api/dm/:username', wrap(async (req, res) => {
+    const uid = await needUser(req); limit(`dm:${uid}`, 40, 60000);
+    const peer = await friendOnly(uid, req.params.username);
+    const body = cleanText(req.body?.body, 1000);
+    if (!body) throw bad('اكتب رسالة.');
+    const [m] = await db.query('INSERT INTO dm_messages (from_id, to_id, body, created_at) VALUES ($1, $2, $3, $4) RETURNING id, created_at', [uid, peer.id, body, clock()]);
+    res.json({ message: { id: m.id, mine: true, body, at: m.created_at } });
+  }));
+
+  app.get(['/', '/character', '/log', '/people', '/account', '/groups', '/friends', '/m/:name', '/g/:id', '/join/:code', '/u/:name'], (req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.sendFile(path.join(__dirname, 'public', 'index.html')); });
   app.use('/api', (req, res) => res.status(404).json({ error: 'مش موجود.' }));
   app.use((err, req, res, next) => {
     if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
