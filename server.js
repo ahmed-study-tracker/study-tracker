@@ -598,8 +598,8 @@ export async function createApp(db) {
       return { userId: r.id, username: r.username, displayName: r.display_name, photoV: Number(r.photo_v) || 0, studying: isLive(st.run, now), subject: isLive(st.run, now) ? st.subject : '', since: isLive(st.run, now) ? st.run : null, todayMs: mine.get(today) || 0, weekMs: week, look: st.look, equip: st.equip };
     });
   }
-  const msgOut = (r, uid, ownerId) => ({ id: r.id, userId: r.user_id, username: r.username, displayName: r.display_name, photoV: Number(r.photo_v) || 0, at: r.created_at, deleted: !!r.deleted_at, body: r.deleted_at ? '' : r.body, photo: !!r.has_photo && !r.deleted_at, w: r.photo_w || 0, h: r.photo_h || 0, audio: !!r.has_audio && !r.deleted_at, ms: r.audio_ms || 0, mine: r.user_id === uid });
-  const MSG_SQL = 'SELECT m.id, m.user_id, m.body, m.created_at, m.deleted_at, m.photo_w, m.photo_h, m.photo IS NOT NULL AS has_photo, m.audio_ms, m.audio IS NOT NULL AS has_audio, u.username, u.display_name, u.photo_v FROM group_messages m JOIN users u ON u.id = m.user_id';
+  const msgOut = (r, uid, ownerId) => ({ id: r.id, userId: r.user_id, username: r.username, displayName: r.display_name, photoV: Number(r.photo_v) || 0, at: r.created_at, editedAt: Number(r.edited_at) || 0, deleted: !!r.deleted_at, body: r.deleted_at ? '' : r.body, photo: !!r.has_photo && !r.deleted_at, w: r.photo_w || 0, h: r.photo_h || 0, audio: !!r.has_audio && !r.deleted_at, ms: r.audio_ms || 0, mine: r.user_id === uid });
+  const MSG_SQL = 'SELECT m.id, m.user_id, m.body, m.created_at, m.edited_at, m.deleted_at, m.photo_w, m.photo_h, m.photo IS NOT NULL AS has_photo, m.audio_ms, m.audio IS NOT NULL AS has_audio, u.username, u.display_name, u.photo_v FROM group_messages m JOIN users u ON u.id = m.user_id';
 
   app.get('/api/groups', wrap(async (req, res) => {
     const uid = await needUser(req);
@@ -708,6 +708,22 @@ export async function createApp(db) {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
     res.send(Buffer.from(m.audio, 'base64'));
+  }));
+  // Only the sender can change what they wrote; the text is kept with an "edited" mark.
+  app.post('/api/groups/:id/messages/:mid/edit', wrap(async (req, res) => {
+    const uid = await needUser(req);
+    limit(`edit:${uid}`, 60, 60000);
+    const g = await membership(db.query, req.params.id, uid);
+    const [m] = await db.query('SELECT id, user_id, photo, audio, deleted_at FROM group_messages WHERE id = $1 AND group_id = $2', [Number(req.params.mid), g.id]);
+    if (!m) throw new HttpError(404, 'الرسالة مش موجودة.');
+    if (m.user_id !== uid) throw new HttpError(403, 'مينفعش تعدل رسالة حد.');
+    if (m.deleted_at) throw bad('الرسالة دي اتمسحت.');
+    if (m.photo || m.audio) throw bad('الصور والتسجيلات مينفعش تتعدل، امسحها وابعت غيرها.');
+    const body = cleanText(req.body.body, 1000);
+    if (!body) throw bad('اكتب الرسالة.');
+    await db.query('UPDATE group_messages SET body = $2, edited_at = $3 WHERE id = $1', [m.id, body, clock()]);
+    const [r] = await db.query(`${MSG_SQL} WHERE m.id = $1`, [m.id]);
+    res.json({ message: msgOut(r, uid) });
   }));
   // Messages are never erased: deleting hides the text but keeps the row.
   app.post('/api/groups/:id/messages/:mid/delete', wrap(async (req, res) => {
@@ -842,7 +858,7 @@ export async function createApp(db) {
     const lim = 50;
     const cond = '((from_id = $1 AND to_id = $2) OR (from_id = $2 AND to_id = $1))';
     let rows, hasMore = false;
-    const DM_COLS = 'id, from_id, body, created_at, photo_w, photo_h, photo IS NOT NULL AS has_photo, audio_ms, audio IS NOT NULL AS has_audio';
+    const DM_COLS = 'id, from_id, body, created_at, deleted_at, edited_at, photo_w, photo_h, photo IS NOT NULL AS has_photo, audio_ms, audio IS NOT NULL AS has_audio';
     if (after > 0) rows = await db.query(`SELECT ${DM_COLS} FROM dm_messages WHERE ${cond} AND id > $3 ORDER BY id ASC LIMIT 200`, [uid, peer.id, after]);
     else {
       rows = await db.query(`SELECT ${DM_COLS} FROM dm_messages WHERE ${cond} ${before > 0 ? 'AND id < $3' : ''} ORDER BY id DESC LIMIT ${lim + 1}`, before > 0 ? [uid, peer.id, before] : [uid, peer.id]);
@@ -850,7 +866,7 @@ export async function createApp(db) {
     }
     const [mx] = await db.query('SELECT COALESCE(MAX(id), 0) AS m FROM dm_messages WHERE from_id = $2 AND to_id = $1', [uid, peer.id]);
     if (mx.m > 0) await db.query('INSERT INTO dm_reads (user_id, peer_id, last_read_id) VALUES ($1, $2, $3) ON CONFLICT (user_id, peer_id) DO UPDATE SET last_read_id = GREATEST(dm_reads.last_read_id, EXCLUDED.last_read_id)', [uid, peer.id, mx.m]);
-    res.json({ peer: peerOut(peer), messages: rows.map(r => ({ id: r.id, mine: r.from_id === uid, body: r.body, photo: !!r.has_photo, w: r.photo_w || 0, h: r.photo_h || 0, audio: !!r.has_audio, ms: r.audio_ms || 0, at: r.created_at })), hasMore, now: clock() });
+    res.json({ peer: peerOut(peer), messages: rows.map(r => ({ id: r.id, mine: r.from_id === uid, deleted: !!r.deleted_at, editedAt: Number(r.edited_at) || 0, body: r.deleted_at ? '' : r.body, photo: !!r.has_photo && !r.deleted_at, w: r.photo_w || 0, h: r.photo_h || 0, audio: !!r.has_audio && !r.deleted_at, ms: r.audio_ms || 0, at: r.created_at })), hasMore, now: clock() });
   }));
   app.post('/api/dm/:username', wrap(async (req, res) => {
     const uid = await needUser(req); limit(`dm:${uid}`, 40, 60000);
@@ -868,16 +884,41 @@ export async function createApp(db) {
   // A private photo is visible only to the two friends in the conversation.
   app.get('/api/dm/photo/:mid', wrap(async (req, res) => {
     const uid = await needUser(req);
-    const [m] = await db.query('SELECT photo FROM dm_messages WHERE id = $1 AND (from_id = $2 OR to_id = $2)', [Number(req.params.mid), uid]);
+    const [m] = await db.query('SELECT photo FROM dm_messages WHERE id = $1 AND deleted_at IS NULL AND (from_id = $2 OR to_id = $2)', [Number(req.params.mid), uid]);
     if (!m || !m.photo) throw new HttpError(404, 'مفيش صورة.');
     res.setHeader('Content-Type', 'image/jpeg');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
     res.send(Buffer.from(m.photo, 'base64'));
   }));
+  const dmMine = async (uid, mid) => {
+    const [m] = await db.query('SELECT id, from_id, photo, audio, deleted_at FROM dm_messages WHERE id = $1', [Number(mid)]);
+    if (!m) throw new HttpError(404, 'الرسالة مش موجودة.');
+    if (m.from_id !== uid) throw new HttpError(403, 'مينفعش تعدل أو تمسح رسالة حد تاني.');
+    return m;
+  };
+  app.post('/api/dm/:username/messages/:mid/edit', wrap(async (req, res) => {
+    const uid = await needUser(req); limit(`dmedit:${uid}`, 60, 60000);
+    await friendOnly(uid, req.params.username);
+    const m = await dmMine(uid, req.params.mid);
+    if (m.deleted_at) throw bad('الرسالة دي اتمسحت.');
+    if (m.photo || m.audio) throw bad('الصور والتسجيلات مينفعش تتعدل، امسحها وابعت غيرها.');
+    const body = cleanText(req.body.body, 1000);
+    if (!body) throw bad('اكتب الرسالة.');
+    const at = clock();
+    await db.query('UPDATE dm_messages SET body = $2, edited_at = $3 WHERE id = $1', [m.id, body, at]);
+    res.json({ message: { id: m.id, mine: true, deleted: false, editedAt: at, body, photo: false, audio: false, ms: 0, at } });
+  }));
+  app.post('/api/dm/:username/messages/:mid/delete', wrap(async (req, res) => {
+    const uid = await needUser(req);
+    await friendOnly(uid, req.params.username);
+    const m = await dmMine(uid, req.params.mid);
+    await db.query('UPDATE dm_messages SET deleted_at = $2 WHERE id = $1 AND deleted_at IS NULL', [m.id, clock()]);
+    res.json({ ok: true });
+  }));
   app.get('/api/dm/audio/:mid', wrap(async (req, res) => {
     const uid = await needUser(req);
-    const [m] = await db.query('SELECT audio, audio_mime FROM dm_messages WHERE id = $1 AND (from_id = $2 OR to_id = $2)', [Number(req.params.mid), uid]);
+    const [m] = await db.query('SELECT audio, audio_mime FROM dm_messages WHERE id = $1 AND deleted_at IS NULL AND (from_id = $2 OR to_id = $2)', [Number(req.params.mid), uid]);
     if (!m || !m.audio) throw new HttpError(404, 'مفيش تسجيل.');
     res.setHeader('Content-Type', m.audio_mime || 'audio/webm');
     res.setHeader('X-Content-Type-Options', 'nosniff');
