@@ -280,18 +280,32 @@ function accountPage() {
 // ----- groups -----
 const liveEl = since => `<b class="live" dir="ltr" data-since="${since}">${clock(Math.max(0, Date.now() + (S.skew || 0) - since))}</b>`;
 const statusHtml = m => m.studying ? `🟢 بيذاكر دلوقتي${m.subject ? ': ' + esc(m.subject) : ''} · ${liveEl(m.since)}` : 'مش بيذاكر دلوقتي';
+const memHM = ms => { const m = Math.floor(ms / 60000); return `${ar(Math.floor(m / 60))}:${ar(String(m % 60).padStart(2, '0'))}`; };
 function membersHtml(ms) {
-  return ms.slice().sort((a, b) => (b.studying - a.studying) || (b.todayMs - a.todayMs)).map(m => `<a class="person" href="/u/${encodeURIComponent(m.username)}" data-link>${pic(m, 44)}<div class="main"><b>${esc(m.displayName)}</b><span class="note">${statusHtml(m)}</span><span class="note">النهارده ${hoursText(m.todayMs)} · الأسبوع ${hoursText(m.weekMs)}</span></div></a>`).join('');
+  return ms.slice().sort((a, b) => (b.studying - a.studying) || (b.todayMs - a.todayMs)).map(m => `<a class="mrow${m.studying ? ' on' : ''}" href="/u/${encodeURIComponent(m.username)}" data-link>${pic(m, 40)}<div class="mmain"><b>${esc(m.displayName)}</b><span class="mst">${m.studying ? `<i class="dot"></i>بيذاكر${m.subject ? ' ' + esc(m.subject) : ''} · ${liveEl(m.since)}` : 'مش بيذاكر دلوقتي'}</span></div><div class="mstats"><span><em>النهارده</em><b>${memHM(m.todayMs)}</b></span><span><em>الأسبوع</em><b>${memHM(m.weekMs)}</b></span></div></a>`).join('');
 }
+const chatIcon = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.5-4.6A8 8 0 1 1 21 12z"/><path d="M8.5 10.5h7M8.5 13.5h4.5"/></svg>';
 const tfmt = ms => new Date(ms).toLocaleString('ar-EG', { hour: '2-digit', minute: '2-digit', hour12: false, day: 'numeric', month: 'short', timeZone: S.view?.tz });
+// A chat photo is loaded one message at a time and only when it comes near the screen,
+// so a conversation with many photos still opens fast.
+function photoTag(src, w, h) {
+  const dims = w && h ? ` width="${w}" height="${h}"` : '';
+  return `<img class="pmsgimg" src="${src}" alt="صورة" data-photo="${src}" loading="lazy" decoding="async"${dims}>`;
+}
 function chatHtml(G) {
   if (!G.msgs.length) return '<p class="note">لسه مفيش رسايل. ابدأ الكلام.</p>';
-  return (G.hasMore ? '<div class="actions"><button class="small" data-action="older">رسايل أقدم</button></div>' : '') + G.msgs.map(m => `<div class="msg${m.mine ? ' mine' : ''}"><div class="meta">${m.photoV ? `<img class="pimg tiny" src="/api/photo/${encodeURIComponent(m.username)}?v=${m.photoV}" alt="" width="22" height="22">` : ''}<a href="/u/${encodeURIComponent(m.username)}" data-link>${esc(m.displayName)}</a> · ${esc(tfmt(m.at))}${m.deleted ? '' : (m.mine || G.info.group.isOwner) ? ` <button class="ghost small" data-action="delmsg" data-id="${m.id}">امسح</button>` : ''}</div><div class="body${m.deleted ? ' gone' : ''}">${m.deleted ? 'الرسالة دي اتمسحت' : esc(m.body)}</div></div>`).join('');
+  const gid = G.info && G.info.group ? G.info.group.id : G.id;
+  return (G.hasMore ? '<div class="actions"><button class="small" data-action="older">رسايل أقدم</button></div>' : '') + G.msgs.map(m => {
+    const inner = m.deleted ? 'الرسالة دي اتمسحت'
+      : (m.photo ? photoTag(`/api/groups/${gid}/messages/${m.id}/photo`, m.w, m.h) + (m.body ? `<div class="pcap">${esc(m.body)}</div>` : '')
+        : esc(m.body));
+    return `<div class="msg${m.mine ? ' mine' : ''}${m.photo && !m.deleted ? ' hasphoto' : ''}"><div class="meta">${m.photoV ? `<img class="pimg tiny" src="/api/photo/${encodeURIComponent(m.username)}?v=${m.photoV}" alt="" width="22" height="22">` : ''}<a href="/u/${encodeURIComponent(m.username)}" data-link>${esc(m.displayName)}</a> · ${esc(tfmt(m.at))}${m.deleted ? '' : (m.mine || G.info.group.isOwner) ? ` <button class="ghost small" data-action="delmsg" data-id="${m.id}">امسح</button>` : ''}</div><div class="body${m.deleted ? ' gone' : ''}${m.photo && !m.deleted ? ' photobody' : ''}">${inner}</div></div>`;
+  }).join('');
 }
 function groupsPage() {
   const U = S.ui, L = U.groups;
   return `<section class="card"><h2>الجروبات</h2><p class="note">اعمل جروب وادّي الكود لصحابك، أو ادخل جروب بالكود. جوه الجروب تشوفوا مين بيذاكر دلوقتي وساعات النهارده وتتكلموا في شات.</p>
-    ${L ? (L.length ? L.map(g => `<a class="person" href="/g/${g.id}" data-link><div class="main"><b>${esc(g.name)}${g.mine ? ' ⭐' : ''}</b><span class="note">${ar(g.members)} عضو · ${ar(g.studyingNow)} بيذاكروا دلوقتي${g.description ? ' · ' + esc(g.description) : ''}</span></div></a>`).join('') : '<p class="note">انت مش في أي جروب لسه.</p>') : '<p class="note">جاري التحميل…</p>'}</section>
+    ${L ? (L.length ? L.map(g => `<div class="prow"><a class="person" href="/g/${g.id}" data-link><div class="main"><b>${esc(g.name)}${g.mine ? ' ⭐' : ''}</b><span class="note">${ar(g.members)} عضو · ${ar(g.studyingNow)} بيذاكروا دلوقتي${g.description ? ' · ' + esc(g.description) : ''}</span></div></a><a class="iconbtn" href="/g/${g.id}/chat" data-link aria-label="شات الجروب">${chatIcon}</a></div>`).join('') : '<p class="note">انت مش في أي جروب لسه.</p>') : '<p class="note">جاري التحميل…</p>'}</section>
   <section class="card"><h2>جروب جديد</h2><form data-form="mkgroup"><label class="f" for="gn">اسم الجروب</label><input id="gn" type="text" name="name" maxlength="30" required><label class="f" for="gd">وصف (اختياري)</label><input id="gd" type="text" name="description" maxlength="200"><div class="actions"><button class="primary" type="submit">اعمل الجروب</button></div></form></section>
   <section class="card"><h2>ادخل جروب</h2><form data-form="joingroup"><label class="f" for="gc">كود الجروب</label><input id="gc" class="ltr" type="text" name="code" autocapitalize="characters" maxlength="12" required><div class="actions"><button class="primary" type="submit">ادخل</button></div></form></section>`;
 }
@@ -307,17 +321,25 @@ function groupPage() {
   const G = S.ui.group;
   if (!G || (!G.info && !G.error)) return '<p class="loading">جاري التحميل…</p>';
   if (G.error) return `<section class="card"><h2>الجروب مش موجود</h2><p>${esc(G.error)}</p><a class="btn" href="/groups" data-link>الجروبات</a></section>`;
-  const g = G.info.group, link = `${location.origin}/join/${g.code}`;
-  const studying = G.info.members.filter(m => m.studying).length;
-  return `<section class="card"><h2>${esc(g.name)}</h2>${g.description ? `<p>${esc(g.description)}</p>` : ''}
-    <p class="note">${ar(G.info.members.length)} عضو · ${ar(studying)} بيذاكروا دلوقتي</p>
-    <div class="callout public"><b>كود الدخول: <span dir="ltr">${esc(g.code)}</span></b>أي حد معاه الكود أو اللينك يقدر يدخل الجروب. <span dir="ltr">${esc(link)}</span><div class="actions"><button class="small" data-action="copylink" data-v="${esc(link)}">انسخ لينك الدعوة</button>${g.isOwner ? '<button class="small" data-action="newcode">غيّر الكود</button>' : ''}</div></div></section>
-  <section class="card"><h2>مكالمة مذاكرة</h2><p class="note">${G.info.callCount ? `${ar(G.info.callCount)} في المكالمة دلوقتي.` : 'مفيش حد في المكالمة دلوقتي.'} الصوت والصورة بيمشوا مباشرة بين الأجهزة. الكاميرا والمايك بيتفتحوا بس لما تدخل، وبيتقفلوا لما تخرج.</p><div class="actions"><button class="primary" data-action="joincall" data-g="${g.id}">ادخل المكالمة</button></div></section>
-  <section class="card"><h2>الأعضاء</h2><div id="members">${membersHtml(G.info.members)}</div>
-    ${g.isOwner ? `<details><summary class="note">شيل عضو</summary>${G.info.members.filter(m => m.userId !== G.info.me).map(m => `<div class="row"><span>${esc(m.displayName)}</span><button class="small ghost" data-action="kick" data-id="${m.userId}">شيله</button></div>`).join('') || '<p class="note">مفيش حد تاني.</p>'}</details>` : ''}</section>
-  <section class="card"><h2>الشات</h2><div id="chatlist" class="chatlist" role="log" aria-live="polite">${chatHtml(G)}</div>
-    <form data-form="chat" class="chatform"><input type="text" name="body" maxlength="1000" autocomplete="off" placeholder="اكتب رسالة" aria-label="اكتب رسالة" required><button class="primary" type="submit">ابعت</button></form></section>
-  <section class="card"><div class="actions"><button data-action="leave">اخرج من الجروب</button></div></section>`;
+  const g = G.info.group, link = `${location.origin}/join/${g.code}`, ms = G.info.members;
+  const studying = ms.filter(m => m.studying).length;
+  return `<section class="card ghead"><div class="gtop"><div class="gname"><h2>${esc(g.name)}</h2><p class="note">${ar(ms.length)} عضو · ${ar(studying)} بيذاكروا دلوقتي</p></div><a class="iconbtn" href="/g/${g.id}/chat" data-link aria-label="شات الجروب" title="شات الجروب">${chatIcon}</a></div>${g.description ? `<p class="gdesc">${esc(g.description)}</p>` : ''}</section>
+  <section class="card callcard"><div class="crow"><div><b>مكالمة مذاكرة</b><span class="note">${G.info.callCount ? `${ar(G.info.callCount)} في المكالمة دلوقتي` : 'مفيش حد في المكالمة'}</span></div><button class="primary small" data-action="joincall" data-g="${g.id}">ادخل المكالمة</button></div></section>
+  <section class="card"><h2>الأعضاء</h2><div id="members" class="mlist">${membersHtml(ms)}</div></section>
+  <section class="card"><details class="gset"><summary>الدعوة والإعدادات</summary>
+    <div class="callout public"><b>كود الدخول: <span dir="ltr">${esc(g.code)}</span></b>أي حد معاه الكود أو اللينك يقدر يدخل الجروب. <span dir="ltr">${esc(link)}</span><div class="actions"><button class="small" data-action="copylink" data-v="${esc(link)}">انسخ لينك الدعوة</button>${g.isOwner ? '<button class="small" data-action="newcode">غيّر الكود</button>' : ''}</div></div>
+    ${g.isOwner ? `<p class="note">شيل عضو</p>${ms.filter(m => m.userId !== G.info.me).map(m => `<div class="row"><span>${esc(m.displayName)}</span><button class="small ghost" data-action="kick" data-id="${m.userId}">شيله</button></div>`).join('') || '<p class="note">مفيش حد تاني.</p>'}` : ''}
+    <div class="actions"><button data-action="leave">اخرج من الجروب</button></div></details></section>`;
+}
+const camIcon = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8.5h3l1.5-2.5h7L17 8.5h3v10.5H4z"/><circle cx="12" cy="13.4" r="3.3"/></svg>';
+function groupChatPage() {
+  const G = S.ui.group;
+  if (!G || (!G.info && !G.error)) return '<div class="chatfull"><p class="loading">جاري التحميل…</p></div>';
+  if (G.error) return `<div class="chatfull"><div class="chead"><a class="iconbtn" href="/groups" data-link aria-label="رجوع">→</a><div class="gname"><h2>الجروب مش موجود</h2><p class="note">${esc(G.error)}</p></div></div></div>`;
+  const g = G.info.group;
+  return `<div class="chatfull" data-g="${g.id}"><div class="chead"><a class="iconbtn" href="/g/${g.id}" data-link aria-label="رجوع للجروب">→</a><a class="gname" href="/g/${g.id}" data-link><h2>${esc(g.name)}</h2><p class="note">${ar(G.info.members.length)} عضو · دوس للتفاصيل</p></a></div>
+    <div id="chatlist" class="chatlist full" role="log" aria-live="polite">${chatHtml(G)}</div>
+    <form data-form="chat" class="chatform full"><input type="text" name="body" maxlength="1000" autocomplete="off" placeholder="اكتب رسالة" aria-label="اكتب رسالة"><label class="photobtn" title="ابعت صورة" aria-label="ابعت صورة">${camIcon}<input type="file" accept="image/*" data-msgphoto="group" hidden></label><button class="primary" type="submit">ابعت</button></form></div>`;
 }
 async function loadGroup(id, keepMsgs) {
   const U = S.ui;
@@ -329,7 +351,7 @@ async function loadGroup(id, keepMsgs) {
 let pollBusy = false;
 async function pollGroup() {
   const G = S.ui.group;
-  if (S.route?.name !== 'group' || !G || G.error || !G.info || document.hidden || pollBusy) return;
+  if ((S.route?.name !== 'group' && S.route?.name !== 'groupchat') || !G || G.error || !G.info || document.hidden || pollBusy) return;
   pollBusy = true;
   try {
     const last = G.msgs.length ? G.msgs[G.msgs.length - 1].id : 0;
@@ -358,6 +380,7 @@ function pageFor(route) {
   if (route.name === 'join') return [joinPage(), '/groups'];
   if (route.name === 'groups' && v) return [groupsPage(), '/groups'];
   if (route.name === 'group' && v) return [groupPage(), '/groups'];
+  if (route.name === 'groupchat' && v) return [groupChatPage(), '/groups'];
   if (!v) return [null, '/'];
   if (route.name === 'friends') return [friendsPage(), '/friends'];
   if (route.name === 'dm') return [dmPage(), '/friends'];
@@ -372,6 +395,15 @@ function render() {
   const [inner, active] = pageFor(route);
   const y = window.scrollY;
   if (inner === null) $app.innerHTML = authPage();
+  else if (route.name === 'groupchat') {
+    // Keep the conversation on screen across background refreshes, so photos already
+    // loaded are not fetched again and the reading position does not jump.
+    const cur = $app.querySelector('.chatfull[data-g]');
+    if (cur && cur.dataset.g === String(route.id) && document.getElementById('chatlist')) {
+      const h = $app.querySelector('.chead .gname h2'), g = S.ui.group && S.ui.group.info && S.ui.group.info.group;
+      if (h && g) h.textContent = g.name;
+    } else $app.innerHTML = inner;
+  }
   else $app.innerHTML = shell(inner, active || (route.name === 'profile' ? '/friends' : '/'));
   window.scrollTo(0, y);
   updateLive();
@@ -423,7 +455,8 @@ function parseRoute(p) {
   if (p === '/groups') return { name: 'groups' };
   if (p === '/friends') return { name: 'friends' };
   const dmm = p.match(/^\/m\/([^/]+)$/); if (dmm) return { name: 'dm', user: decodeURIComponent(dmm[1]) };
-  let gm = p.match(/^\/g\/(\d+)$/); if (gm) return { name: 'group', id: Number(gm[1]) };
+  let gm = p.match(/^\/g\/(\d+)\/chat$/); if (gm) return { name: 'groupchat', id: Number(gm[1]) };
+  gm = p.match(/^\/g\/(\d+)$/); if (gm) return { name: 'group', id: Number(gm[1]) };
   gm = p.match(/^\/join\/([A-Za-z0-9]+)$/); if (gm) return { name: 'join', code: gm[1].toUpperCase() };
   const m = p.match(/^\/u\/([^/]+)$/);
   if (m) return { name: 'profile', user: decodeURIComponent(m[1]) };
@@ -468,11 +501,11 @@ async function go(path, push = true) {
     if (S.route.name === 'join') render();
     return;
   }
-  if (S.route.name === 'group' && S.view) {
+  if ((S.route.name === 'group' || S.route.name === 'groupchat') && S.view) {
     const id = S.route.id;
     S.ui.group = { id, info: null, msgs: [], hasMore: false }; render();
     try { await loadGroup(id); } catch (e) { S.ui.group = { id, error: e.message }; }
-    if (S.route.name === 'group') { render(); const el = document.getElementById('chatlist'); if (el) el.scrollTop = el.scrollHeight; }
+    if (S.route.name === 'group' || S.route.name === 'groupchat') { render(); const el = document.getElementById('chatlist'); if (el) el.scrollTop = el.scrollHeight; }
     return;
   }
   if (S.view) refresh(false).finally(render); else render();
@@ -539,6 +572,9 @@ document.addEventListener('submit', async e => {
   }
 });
 document.addEventListener('click', async e => {
+  const pic = e.target.closest('[data-photo]');
+  if (pic) { e.preventDefault(); return photoView(pic.dataset.photo); }
+  if (e.target.closest('#pv')) { document.getElementById('pv')?.remove(); return; }
   const link = e.target.closest('a[data-link]');
   if (link && !e.metaKey && !e.ctrlKey) { e.preventDefault(); go(link.getAttribute('href')); return; }
   const b = e.target.closest('[data-action]');
@@ -638,6 +674,60 @@ document.addEventListener('change', async e => {
   await act('/api/account/photo', { photo: data });
 });
 
+// Tap a chat photo to see it larger; tap anywhere to close.
+function photoView(src) {
+  document.getElementById('pv')?.remove();
+  const o = document.createElement('div');
+  o.id = 'pv'; o.className = 'pv';
+  o.innerHTML = `<button class="pvx" aria-label="اقفل">✕</button><img src="${src}" alt="صورة">`;
+  document.body.appendChild(o);
+}
+// Chat photos: longest side 1280, JPEG, shrunk until it fits comfortably.
+async function shrinkChatPhoto(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('x')); i.src = url; });
+    const MAX = 1280, sw = img.naturalWidth, sh = img.naturalHeight;
+    if (!sw || !sh) throw new Error('x');
+    const k = Math.min(1, MAX / Math.max(sw, sh));
+    const w = Math.max(1, Math.round(sw * k)), h = Math.max(1, Math.round(sh * k));
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.drawImage(img, 0, 0, w, h);
+    for (const q of [0.82, 0.7, 0.6, 0.5]) { const d = c.toDataURL('image/jpeg', q); if (d.length < 260000) return { photo: d, w, h }; }
+    throw new Error('big');
+  } finally { URL.revokeObjectURL(url); }
+}
+async function sendChatPhoto(kind, file, label) {
+  if (!/^image\//.test(file.type)) return toast('الملف ده مش صورة. اختار صورة من الكاميرا أو المعرض.', true);
+  if (file.size > 25 * 1024 * 1024) return toast('الصورة كبيرة أوي (أكتر من ٢٥ ميجا). اختار صورة أصغر.', true);
+  let data;
+  try { data = await shrinkChatPhoto(file); } catch { return toast('معرفتش أجهز الصورة دي. جرّب صورة تانية.', true); }
+  label.classList.add('busy');
+  try {
+    if (kind === 'group') {
+      const G = S.ui.group;
+      if (!G) return;
+      const r = await api('POST', `/api/groups/${G.id}/messages`, data);
+      G.msgs.push(r.message); drawChat(true);
+    } else {
+      const D = S.ui.dm;
+      if (!D || !D.peer) return;
+      const r = await api('POST', `/api/dm/${encodeURIComponent(D.user)}`, data);
+      D.msgs.push(r.message);
+      const el = document.getElementById('dmlist'); if (el) { el.innerHTML = dmHtml(D); el.scrollTop = el.scrollHeight; }
+    }
+    toast('اتبعتت الصورة.');
+  } catch (err) { toast(err.message, true); }
+  finally { label.classList.remove('busy'); }
+}
+document.addEventListener('change', async e => {
+  const kind = e.target.dataset?.msgphoto;
+  if (!kind) return;
+  const file = e.target.files && e.target.files[0]; e.target.value = '';
+  if (!file) return;
+  await sendChatPhoto(kind, file, e.target.closest('label') || document.body);
+});
+
 // ---------- friends and private chat ----------
 function friendBtns(u, state, full) {
   const e = esc(u);
@@ -663,7 +753,10 @@ function friendsPage() {
 }
 function dmHtml(D) {
   if (!D.msgs.length) return '<p class="note">لسه مفيش رسايل. ابدأ الكلام.</p>';
-  return (D.hasMore ? '<div class="actions"><button class="small" data-action="dmolder">رسايل أقدم</button></div>' : '') + D.msgs.map(m => `<div class="msg${m.mine ? ' mine' : ''}"><div class="meta">${esc(tfmt(m.at))}</div><div class="body">${esc(m.body)}</div></div>`).join('');
+  return (D.hasMore ? '<div class="actions"><button class="small" data-action="dmolder">رسايل أقدم</button></div>' : '') + D.msgs.map(m => {
+    const inner = m.photo ? photoTag(`/api/dm/photo/${m.id}`, m.w, m.h) + (m.body ? `<div class="pcap">${esc(m.body)}</div>` : '') : esc(m.body);
+    return `<div class="msg${m.mine ? ' mine' : ''}${m.photo ? ' hasphoto' : ''}"><div class="meta">${esc(tfmt(m.at))}</div><div class="body${m.photo ? ' photobody' : ''}">${inner}</div></div>`;
+  }).join('');
 }
 function dmPage() {
   const D = S.ui.dm;
@@ -672,7 +765,7 @@ function dmPage() {
   const p = D.peer;
   return `<section class="card"><a class="person" href="/u/${encodeURIComponent(p.username)}" data-link>${avatarOf(p)}<div class="main"><b>${esc(p.displayName)}</b><span class="note">@${esc(p.username)} · محادثة خاصة بينكم انتم الاتنين</span></div></a>
     <div id="dmlist" class="chatlist" role="log" aria-live="polite">${dmHtml(D)}</div>
-    <form data-form="dmsend" class="chatform"><input type="text" name="body" maxlength="1000" autocomplete="off" placeholder="اكتب رسالة" aria-label="اكتب رسالة" required><button class="primary" type="submit">ابعت</button></form>
+    <form data-form="dmsend" class="chatform"><input type="text" name="body" maxlength="1000" autocomplete="off" placeholder="اكتب رسالة" aria-label="اكتب رسالة"><label class="photobtn" title="ابعت صورة" aria-label="ابعت صورة">${camIcon}<input type="file" accept="image/*" data-msgphoto="dm" hidden></label><button class="primary" type="submit">ابعت</button></form>
     <div class="actions"><a class="btn small ghost" href="/friends" data-link>رجوع للأصحاب</a></div></section>`;
 }
 function drawBadge() {
