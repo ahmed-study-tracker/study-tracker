@@ -488,3 +488,114 @@ test('editing and deleting your own messages in group and private chat', async (
   assert.equal(dv2.deleted, true); assert.equal(dv2.photo, false);
   assert.equal((await out.post(`/api/dm/edb/messages/${dp.id}/delete`, {})).status, 403);
 });
+
+test('admin: block, unblock, roles, force logout, protected account', async () => {
+  const boss = await reg('adminboss');
+  const victim = await reg('victim1');
+  const other = await reg('victim2');
+  // not an admin yet
+  assert.equal((await boss.get('/api/admin/users')).status, 403);
+  assert.equal((await boss.post('/api/admin/block', { username: 'victim1' })).status, 403);
+  // promote through the database, the same way the live grant is done
+  await db.query('UPDATE users SET is_admin = TRUE WHERE username = $1', ['adminboss']);
+  const me = await boss.get('/api/me');
+  assert.equal(me.json.view.user.admin, true);
+
+  let r = await boss.get('/api/admin/users');
+  assert.equal(r.status, 200);
+  const names = r.json.users.map(u => u.username);
+  assert.ok(names.includes('victim1') && names.includes('adminboss') && names.includes('ahmed'));
+  const ahmedRow = r.json.users.find(u => u.username === 'ahmed');
+  assert.equal(ahmedRow.protectedUser, true);
+  assert.equal(ahmedRow.admin, false);
+  r = await boss.get('/api/admin/users?q=victim1');
+  assert.deepEqual(r.json.users.map(u => u.username), ['victim1']);
+
+  // guards
+  assert.equal((await boss.post('/api/admin/block', { username: 'adminboss' })).status, 400); // self
+  assert.equal((await boss.post('/api/admin/block', { username: 'ahmed' })).status, 400); // protected
+  assert.equal((await boss.post('/api/admin/block', { username: 'nosuchuser' })).status, 404);
+
+  // block kills the live session and refuses new logins
+  r = await boss.post('/api/admin/block', { username: 'victim1', reason: 'سبام' });
+  assert.equal(r.status, 200);
+  assert.equal((await victim.get('/api/me')).status, 401);
+  const relog = await new Client().post('/api/login', { username: 'victim1', password: 'password123' });
+  assert.equal(relog.status, 403);
+  r = await boss.get('/api/admin/users?q=victim1');
+  assert.equal(r.json.users[0].blocked, true);
+  assert.equal(r.json.users[0].blockedReason, 'سبام');
+
+  // the blocked user's data is still there
+  r = await boss.get('/api/admin/unblock');
+  assert.equal(r.status, 404); // wrong method, endpoint is POST only
+  r = await boss.post('/api/admin/unblock', { username: 'victim1' });
+  assert.equal(r.status, 200);
+  assert.equal((await new Client().post('/api/login', { username: 'victim1', password: 'password123' })).status, 200);
+
+  // roles: can't demote yourself, can't drop the last admin, can promote and demote others
+  assert.equal((await boss.post('/api/admin/role', { username: 'adminboss', admin: false })).status, 400);
+  r = await boss.post('/api/admin/role', { username: 'victim2', admin: true });
+  assert.equal(r.status, 200);
+  assert.equal((await boss.post('/api/admin/block', { username: 'victim2' })).status, 400); // admins can't be blocked
+  r = await boss.post('/api/admin/role', { username: 'victim2', admin: false });
+  assert.equal(r.status, 200);
+  assert.equal((await other.get('/api/admin/users')).status, 403);
+
+  // force logout
+  r = await boss.post('/api/admin/logout', { username: 'victim2' });
+  assert.equal(r.status, 200);
+  assert.equal((await other.get('/api/me')).status, 401);
+
+  await db.query('UPDATE users SET is_admin = FALSE WHERE username = $1', ['adminboss']);
+});
+
+test('voice notes from iPhone Safari: mp4 is accepted, stored and served with ranges', async () => {
+  const a = await reg('ipa'), b = await reg('ipb');
+  const gid = (await a.post('/api/groups', { name: 'جروب آيفون' })).json.id;
+  const code = (await a.get(`/api/groups/${gid}`)).json.group.code;
+  assert.equal((await b.post('/api/groups/join', { code })).status, 200);
+  // what Safari hands over: ftyp at byte 4, then the mp4 boxes
+  const mp4 = Buffer.concat([Buffer.from([0, 0, 0, 0x1c]), Buffer.from('ftypM4A '), Buffer.alloc(900, 7)]);
+  const asMp4 = 'data:audio/mp4;base64,' + mp4.toString('base64');
+  let r = await a.post(`/api/groups/${gid}/messages`, { audio: asMp4, ms: 3200 });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(r.json.message.audio, true);
+  const mid = r.json.message.id;
+  const got = await b.get(`/api/groups/${gid}/messages/${mid}/audio`);
+  assert.equal(got.status, 200);
+  // Safari sends a type it does not always mean: the bytes decide what we store
+  r = await a.post(`/api/groups/${gid}/messages`, { audio: 'data:audio/webm;base64,' + mp4.toString('base64'), ms: 2000 });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  // an ogg or webm note still works
+  const webm = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(700, 9)]);
+  r = await a.post(`/api/groups/${gid}/messages`, { audio: 'data:audio/webm;base64,' + webm.toString('base64'), ms: 2000 });
+  assert.equal(r.status, 200);
+  // junk is refused
+  assert.equal((await a.post(`/api/groups/${gid}/messages`, { audio: 'data:audio/mp4;base64,' + Buffer.alloc(900, 1).toString('base64'), ms: 2000 })).status, 400);
+  assert.equal((await a.post(`/api/groups/${gid}/messages`, { audio: 'data:text/plain;base64,' + Buffer.from('hello there this is not audio at all').toString('base64') })).status, 400);
+});
+
+test('audio route answers byte ranges, the way Safari asks for them', async () => {
+  const a = await reg('rga'), b = await reg('rgb');
+  const gid = (await a.post('/api/groups', { name: 'جروب رينج' })).json.id;
+  const code = (await a.get(`/api/groups/${gid}`)).json.group.code;
+  assert.equal((await b.post('/api/groups/join', { code })).status, 200);
+  const mp4 = Buffer.concat([Buffer.from([0, 0, 0, 0x1c]), Buffer.from('ftypM4A '), Buffer.alloc(1990, 3)]);
+  const sent = await a.post(`/api/groups/${gid}/messages`, { audio: 'data:audio/mp4;base64,' + mp4.toString('base64'), ms: 1500 });
+  const mid = sent.json.message.id;
+  const raw = await fetch(`${base}/api/groups/${gid}/messages/${mid}/audio`, { headers: { cookie: b.cookie } });
+  assert.equal(raw.headers.get('accept-ranges'), 'bytes');
+  assert.equal(raw.headers.get('content-type'), 'audio/mp4');
+  assert.equal((await raw.arrayBuffer()).byteLength, mp4.length);
+  const part = await fetch(`${base}/api/groups/${gid}/messages/${mid}/audio`, { headers: { cookie: b.cookie, range: 'bytes=0-99' } });
+  assert.equal(part.status, 206);
+  assert.equal(part.headers.get('content-range'), `bytes 0-99/${mp4.length}`);
+  assert.equal((await part.arrayBuffer()).byteLength, 100);
+  const tail = await fetch(`${base}/api/groups/${gid}/messages/${mid}/audio`, { headers: { cookie: b.cookie, range: `bytes=${mp4.length - 10}-` } });
+  assert.equal(tail.status, 206);
+  assert.equal((await tail.arrayBuffer()).byteLength, 10);
+  const bad = await fetch(`${base}/api/groups/${gid}/messages/${mid}/audio`, { headers: { cookie: b.cookie, range: `bytes=${mp4.length + 5}-` } });
+  assert.equal(bad.status, 416);
+  assert.equal(bad.headers.get('content-range'), `bytes */${mp4.length}`);
+});
