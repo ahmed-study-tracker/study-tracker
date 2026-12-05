@@ -300,11 +300,13 @@ function chatHtml(G) {
   if (!G.msgs.length) return '<p class="note">لسه مفيش رسايل. ابدأ الكلام.</p>';
   const gid = G.info && G.info.group ? G.info.group.id : G.id;
   return (G.hasMore ? '<div class="actions"><button class="small" data-action="older">رسايل أقدم</button></div>' : '') + G.msgs.map(m => {
+    const editing = G.edit === m.id;
     const inner = m.deleted ? 'الرسالة دي اتمسحت'
+      : editing ? `<form class="editform" data-form="gedit" data-id="${m.id}"><input type="text" name="body" maxlength="1000" value="${esc(m.body)}" autocomplete="off" aria-label="عدّل الرسالة"><button class="primary small" type="submit">حفظ</button><button class="ghost small" type="button" data-action="canceledit">إلغاء</button></form>`
       : (m.photo ? photoTag(`/api/groups/${gid}/messages/${m.id}/photo`, m.w, m.h) + (m.body ? `<div class="pcap">${esc(m.body)}</div>` : '')
         : m.audio ? voiceTag(`/api/groups/${gid}/messages/${m.id}/audio`, m.ms)
           : esc(m.body));
-    return `<div class="msg${m.mine ? ' mine' : ''}${m.photo && !m.deleted ? ' hasphoto' : ''}${m.audio && !m.deleted ? ' hasvoice' : ''}"><div class="meta">${m.photoV ? `<img class="pimg tiny" src="/api/photo/${encodeURIComponent(m.username)}?v=${m.photoV}" alt="" width="22" height="22">` : ''}<a href="/u/${encodeURIComponent(m.username)}" data-link>${esc(m.displayName)}</a> · ${esc(tfmt(m.at))}${m.deleted ? '' : (m.mine || G.info.group.isOwner) ? ` <button class="ghost small" data-action="delmsg" data-id="${m.id}">امسح</button>` : ''}</div><div class="body${m.deleted ? ' gone' : ''}${m.photo && !m.deleted ? ' photobody' : ''}${m.audio && !m.deleted ? ' voicebody' : ''}">${inner}</div></div>`;
+    return `<div class="msg${m.mine ? ' mine' : ''}${m.photo && !m.deleted ? ' hasphoto' : ''}${m.audio && !m.deleted ? ' hasvoice' : ''}"><div class="meta">${m.photoV ? `<img class="pimg tiny" src="/api/photo/${encodeURIComponent(m.username)}?v=${m.photoV}" alt="" width="22" height="22">` : ''}<a href="/u/${encodeURIComponent(m.username)}" data-link>${esc(m.displayName)}</a> · ${esc(tfmt(m.at))}${m.editedAt && !m.deleted ? ' · اتعدلت' : ''}${m.deleted || editing ? '' : m.mine ? `${!m.photo && !m.audio ? ` <button class="ghost small" data-action="gedit" data-id="${m.id}">عدّل</button>` : ''} <button class="ghost small" data-action="delmsg" data-id="${m.id}">امسح</button>` : G.info.group.isOwner ? ` <button class="ghost small" data-action="delmsg" data-id="${m.id}">امسح</button>` : ''}</div><div class="body${m.deleted ? ' gone' : ''}${m.photo && !m.deleted ? ' photobody' : ''}${m.audio && !m.deleted ? ' voicebody' : ''}">${inner}</div></div>`;
   }).join('');
 }
 function groupsPage() {
@@ -397,7 +399,7 @@ function pageFor(route) {
   if (route.name === 'account') return [accountPage(), '/account'];
   return [studyPage(), '/'];
 }
-function render() {
+function render(force) {
   if (S.ui.recovery) { $app.innerHTML = recoveryScreen(); window.scrollTo(0, 0); return; }
   const route = S.route;
   const [inner, active] = pageFor(route);
@@ -405,7 +407,7 @@ function render() {
   if (inner === null) $app.innerHTML = authPage();
   else if (route.name === 'dm') {
     const cur = $app.querySelector('.chatfull[data-dm]');
-    if (cur && cur.dataset.dm === String(route.user) && document.getElementById('dmlist')) {
+    if (!force && cur && cur.dataset.dm === String(route.user) && document.getElementById('dmlist')) {
       const h = $app.querySelector('.chead .gname h2'), pr = S.ui.dm && S.ui.dm.peer;
       if (h && pr) h.textContent = pr.displayName;
     } else $app.innerHTML = inner;
@@ -414,7 +416,7 @@ function render() {
     // Keep the conversation on screen across background refreshes, so photos already
     // loaded are not fetched again and the reading position does not jump.
     const cur = $app.querySelector('.chatfull[data-g]');
-    if (cur && cur.dataset.g === String(route.id) && document.getElementById('chatlist')) {
+    if (!force && cur && cur.dataset.g === String(route.id) && document.getElementById('chatlist')) {
       const h = $app.querySelector('.chead .gname h2'), g = S.ui.group && S.ui.group.info && S.ui.group.info.group;
       if (h && g) h.textContent = g.name;
     } else $app.innerHTML = inner;
@@ -498,7 +500,7 @@ async function go(path, push = true) {
   }
   if (S.route.name === 'dm' && S.view) {
     const user = S.route.user;
-    S.ui.dm = { user, peer: null, msgs: [], hasMore: false }; render();
+    S.ui.dm = { user, peer: null, msgs: [], hasMore: false, edit: 0 }; render();
     try { const r = await api('GET', `/api/dm/${encodeURIComponent(user)}`); S.ui.dm = { user, peer: r.peer, msgs: r.messages, hasMore: r.hasMore }; } catch (e) { S.ui.dm = { user, error: e.message }; }
     refreshBadge();
     if (S.route.name === 'dm') { render(); const el = document.getElementById('dmlist'); if (el) el.scrollTop = el.scrollHeight; }
@@ -571,6 +573,16 @@ document.addEventListener('submit', async e => {
   }
   else if (f === 'mkgroup') { try { const r = await api('POST', '/api/groups', fd); go(`/g/${r.id}`); } catch (err) { toast(err.message, true); } }
   else if (f === 'joingroup') { try { const r = await api('POST', '/api/groups/join', fd); go(`/g/${r.id}`); } catch (err) { toast(err.message, true); } }
+  else if (f === 'gedit') {
+    const G = S.ui.group; const id = Number(e.target.dataset.id); const body = e.target.elements.body.value;
+    if (!G || !body.trim()) return;
+    try { const r = await api('POST', `/api/groups/${G.id}/messages/${id}/edit`, { body }); const i = G.msgs.findIndex(x => x.id === id); if (i >= 0) G.msgs[i] = r.message; G.edit = 0; drawChat(false); } catch (err) { toast(err.message, true); }
+  }
+  else if (f === 'dedit') {
+    const D = S.ui.dm; const id = Number(e.target.dataset.id); const body = e.target.elements.body.value;
+    if (!D || !body.trim()) return;
+    try { const r = await api('POST', `/api/dm/${encodeURIComponent(D.user)}/messages/${id}/edit`, { body }); const i = D.msgs.findIndex(x => x.id === id); if (i >= 0) D.msgs[i] = Object.assign({}, D.msgs[i], { body: r.message.body, editedAt: r.message.editedAt }); D.edit = 0; render(true); } catch (err) { toast(err.message, true); }
+  }
   else if (f === 'dmsend') {
     const D = S.ui.dm; const input = e.target.elements.body; const body = input.value;
     if (!body.trim() || !D || !D.peer) return;
@@ -596,6 +608,14 @@ document.addEventListener('click', async e => {
   if (!b) return;
   const a = b.dataset.action, d = b.dataset, U = S.ui, v = S.view;
   switch (a) {
+    case 'gedit': if (U.group) { U.group.edit = Number(d.id); drawChat(false); const i = document.querySelector('.editform input'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } } return;
+    case 'dedit': if (U.dm) { U.dm.edit = Number(d.id); render(true); const i = document.querySelector('.editform input'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } } return;
+    case 'canceledit': if (U.group) U.group.edit = 0; if (U.dm) U.dm.edit = 0; if (U.group && S.route.name === 'groupchat') drawChat(false); else render(true); return;
+    case 'dmmsgdel': {
+      if (!U.dm || !U.dm.peer) return;
+      try { await api('POST', `/api/dm/${encodeURIComponent(U.dm.user)}/messages/${Number(d.id)}/delete`, {}); const m = U.dm.msgs.find(x => x.id === Number(d.id)); if (m) { m.deleted = true; m.body = ''; m.photo = false; m.audio = false; } const el = document.getElementById('dmlist'); if (el) el.innerHTML = dmHtml(U.dm); toast('اتمسحت.'); } catch (err) { toast(err.message, true); }
+      return;
+    }
     case 'rec': startRec(d.kind); return;
     case 'reccancel': stopRec(false); return;
     case 'authmode': U.authMode = d.v; U.err = ''; return render();
@@ -647,7 +667,7 @@ document.addEventListener('click', async e => {
     }
     case 'dojoin': try { const r = await api('POST', '/api/groups/join', { code: S.route.code }); go(`/g/${r.id}`); } catch (err) { toast(err.message, true); } return;
     case 'older': { const G = U.group; try { const r = await api('GET', `/api/groups/${G.id}/messages?before=${G.msgs[0].id}`); G.msgs = [...r.messages, ...G.msgs]; G.hasMore = r.hasMore; drawChat(false); } catch (err) { toast(err.message, true); } return; }
-    case 'delmsg': { const G = U.group; try { await api('POST', `/api/groups/${G.id}/messages/${d.id}/delete`, {}); const m = G.msgs.find(x => String(x.id) === d.id); if (m) { m.deleted = true; m.body = ''; } drawChat(false); } catch (err) { toast(err.message, true); } return; }
+    case 'delmsg': { const G = U.group; try { await api('POST', `/api/groups/${G.id}/messages/${d.id}/delete`, {}); const m = G.msgs.find(x => String(x.id) === d.id); if (m) { m.deleted = true; m.body = ''; m.photo = false; m.audio = false; } drawChat(false); } catch (err) { toast(err.message, true); } return; }
     case 'leave': { if (!confirm('تخرج من الجروب؟')) return; try { await api('POST', `/api/groups/${U.group.id}/leave`, {}); go('/groups'); } catch (err) { toast(err.message, true); } return; }
     case 'kick': { if (!confirm('تشيل العضو ده من الجروب؟')) return; try { await api('POST', `/api/groups/${U.group.id}/kick`, { userId: Number(d.id) }); await loadGroup(U.group.id, true); render(); } catch (err) { toast(err.message, true); } return; }
     case 'newcode': { if (!confirm('الكود القديم هيبطل يشتغل. تكمل؟')) return; try { await api('POST', `/api/groups/${U.group.id}/code`, {}); await loadGroup(U.group.id, true); render(); toast('اتغير الكود.'); } catch (err) { toast(err.message, true); } return; }
@@ -847,9 +867,13 @@ function friendsPage() {
 function dmHtml(D) {
   if (!D.msgs.length) return '<p class="note">لسه مفيش رسايل. ابدأ الكلام.</p>';
   return (D.hasMore ? '<div class="actions"><button class="small" data-action="dmolder">رسايل أقدم</button></div>' : '') + D.msgs.map(m => {
-    const inner = m.photo ? photoTag(`/api/dm/photo/${m.id}`, m.w, m.h) + (m.body ? `<div class="pcap">${esc(m.body)}</div>` : '')
-      : m.audio ? voiceTag(`/api/dm/audio/${m.id}`, m.ms) : esc(m.body);
-    return `<div class="msg${m.mine ? ' mine' : ''}${m.photo ? ' hasphoto' : ''}${m.audio ? ' hasvoice' : ''}"><div class="meta">${esc(tfmt(m.at))}</div><div class="body${m.photo ? ' photobody' : ''}${m.audio ? ' voicebody' : ''}">${inner}</div></div>`;
+    const editing = D.edit === m.id;
+    const inner = m.deleted ? 'الرسالة دي اتمسحت'
+      : editing ? `<form class="editform" data-form="dedit" data-id="${m.id}"><input type="text" name="body" maxlength="1000" value="${esc(m.body)}" autocomplete="off" aria-label="عدّل الرسالة"><button class="primary small" type="submit">حفظ</button><button class="ghost small" type="button" data-action="canceledit">إلغاء</button></form>`
+      : m.photo ? photoTag(`/api/dm/photo/${m.id}`, m.w, m.h) + (m.body ? `<div class="pcap">${esc(m.body)}</div>` : '')
+        : m.audio ? voiceTag(`/api/dm/audio/${m.id}`, m.ms) : esc(m.body);
+    const acts = m.mine && !m.deleted && !editing ? `${!m.photo && !m.audio ? `<button class="ghost small" data-action="dedit" data-id="${m.id}">عدّل</button>` : ''}<button class="ghost small" data-action="dmmsgdel" data-id="${m.id}">امسح</button>` : '';
+    return `<div class="msg${m.mine ? ' mine' : ''}${m.photo && !m.deleted ? ' hasphoto' : ''}${m.audio && !m.deleted ? ' hasvoice' : ''}"><div class="meta">${esc(tfmt(m.at))}${m.editedAt && !m.deleted ? ' · اتعدلت' : ''} ${acts}</div><div class="body${m.deleted ? ' gone' : ''}${m.photo && !m.deleted ? ' photobody' : ''}${m.audio && !m.deleted ? ' voicebody' : ''}">${inner}</div></div>`;
   }).join('');
 }
 function dmPage() {
