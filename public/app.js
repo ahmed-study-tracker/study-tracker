@@ -148,8 +148,8 @@ const moneyLines = v => `كسبت ${ar(v.earned)} دولار · صرفت ${ar(v.
 // ---------- pages ----------
 function shell(inner, active) {
   const v = S.view;
-  const tabs = v ? [['/', 'المذاكرة'], ['/character', 'الشخصية'], ['/log', 'السجل'], ['/groups', 'الجروبات'], ['/people', 'الناس'], ['/account', 'حسابي']] : [['/', 'دخول'], ['/people', 'الناس']];
-  return `<header class="top"><h1>عداد المذاكرة</h1>${v ? `<a class="msgbtn" href="/friends" data-link aria-label="الأصحاب والرسايل">💬<i class="badge" id="msgbadge"${S.unread ? '' : ' hidden'}>${ar(S.unread || 0)}</i></a><span class="chip">معايا <span class="js-balance">${ar(v.balance)}</span> دولار</span>` : ''}</header>${inner}<nav class="tabs" aria-label="التنقل"><div class="in">${tabs.map(([p, l]) => `<a href="${p}" data-link ${active === p ? 'aria-current="page"' : ''}>${l}</a>`).join('')}</div></nav>`;
+  const tabs = v ? [['/', 'المذاكرة'], ['/character', 'الشخصية'], ['/log', 'السجل'], ['/groups', 'الجروبات'], ['/friends', 'الأصدقاء'], ['/account', 'حسابي']] : [['/', 'دخول']];
+  return `<header class="top"><h1>عداد المذاكرة</h1>${v ? `<span class="chip">معايا <span class="js-balance">${ar(v.balance)}</span> دولار</span>` : ''}</header>${inner}<nav class="tabs" aria-label="التنقل"><div class="in">${tabs.map(([p, l]) => `<a href="${p}" data-link ${active === p ? 'aria-current="page"' : ''}>${p === '/friends' ? `<span class="ni"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><circle cx="17" cy="9" r="2.4"/><path d="M17 14.4c2.3 0 4 1.6 4 4.1"/></svg><i class="badge" id="msgbadge"${S.unread ? '' : ' hidden'}>${ar(S.unread || 0)}</i></span>` : ''}${l}</a>`).join('')}</div></nav>`;
 }
 function recoveryScreen() {
   return `<div class="auth"><h1>احفظ كود الاسترجاع</h1><section class="card"><p>الكود ده هو الطريقة الوحيدة لو نسيت الباسورد. هيظهرلك مرة واحدة بس. اكتبه أو صوّر الشاشة واحتفظ بيه في مكان آمن.</p>
@@ -176,8 +176,8 @@ function authPage() {
     ${U.err ? `<div class="callout err" role="alert">${esc(U.err)}</div>` : ''}
     <div class="actions"><button class="primary big" type="submit">${reg ? 'اعمل الحساب' : 'ادخل'}</button></div>
   </form>
-  ${reg ? `<div class="callout public"><b>الملف بتاعك عام</b>أي حد يقدر يفتح ملفك ويشوف ساعات مذاكرتك والمواضيع والأيام والسجل والشخصية والفلوس. الباسورد والإعدادات بس خاصة بيك. هتاخد كود استرجاع مرة واحدة بعد ما تعمل الحساب، احفظه عشان لو نسيت الباسورد.</div>` : `<p class="note" style="text-align:center"><a href="#" data-action="forgot">نسيت الباسورد؟</a></p>`}
-  </section><p class="note" style="text-align:center"><a href="/people" data-link>شوف الناس والملفات العامة</a></p></div>`;
+  ${reg ? `<div class="callout public"><b>الملف بتاعك عام</b>أي حد معاه لينك ملفك أو بيدوّر باسمك يقدر يفتحه ويشوف ساعات مذاكرتك والمواضيع والأيام والسجل والشخصية والفلوس. الباسورد والإعدادات بس خاصة بيك. هتاخد كود استرجاع مرة واحدة بعد ما تعمل الحساب، احفظه عشان لو نسيت الباسورد.</div>` : `<p class="note" style="text-align:center"><a href="#" data-action="forgot">نسيت الباسورد؟</a></p>`}
+  </section></div>`;
 }
 function studyPage() {
   const v = S.view, U = S.ui;
@@ -232,13 +232,13 @@ function characterPage() {
     }).join('')}</div></section>`;
 }
 function logPage() { return `<section class="card"><h2>السجل</h2>${logHtml(S.view)}</section>`; }
-const peopleListHtml = P => P ? (P.people.length ? P.people.map(p => `<div class="prow"><a class="person" href="/u/${encodeURIComponent(p.username)}" data-link>${pic(p, 44)}<div class="main"><b>${esc(p.displayName)}${p.running ? ' 🟢' : ''}</b>${p.running ? `<span class="note live-line">🟢 بيذاكر دلوقتي${p.subject ? ': ' + esc(p.subject) : ''} · ${liveEl(p.since)}</span>` : ''}<span class="note">@${esc(p.username)} · الأسبوع ده ${hoursText(p.weekMs)} · الإجمالي ${hoursText(p.totalMs)} · ${ar(p.studiedDays)} يوم</span></div></a>${p.friend && p.friend !== 'self' ? `<div class="pact">${friendBtns(p.username, p.friend)}</div>` : ''}</div>`).join('') : '<p class="note">مفيش حد بالاسم ده.</p>') : '<p class="note">جاري التحميل…</p>';
+const peopleListHtml = P => !P ? '<p class="note">جاري التحميل…</p>' : P.short ? '<p class="note">اكتب حرفين على الأقل من الاسم أو اسم المستخدم.</p>' : (P.results.length ? P.results.map(p => `<div class="prow"><a class="person" href="/u/${encodeURIComponent(p.username)}" data-link>${pic(p, 44)}<div class="main"><b>${esc(p.displayName)}${p.running ? ' 🟢' : ''}</b>${p.running ? `<span class="note live-line">🟢 بيذاكر دلوقتي${p.subject ? ': ' + esc(p.subject) : ''} · ${liveEl(p.since)}</span>` : ''}<span class="note">@${esc(p.username)}</span></div></a>${p.friend && p.friend !== 'self' ? `<div class="pact">${friendBtns(p.username, p.friend)}</div>` : ''}</div>`).join('') : '<p class="note">مفيش حد بالاسم ده.</p>');
 function peoplePage() {
   const U = S.ui, P = U.people;
-  const list = peopleListHtml(P);
-  return `<section class="card"><h2>الناس</h2><div class="callout public">كل الملفات عامة: أي حد يقدر يشوف ساعات مذاكرتك ومواضيعك وأيامك وسجلك وشخصيتك وفلوسك.</div>
-    <form data-form="search"><label class="f" for="q">دوّر على حد</label><input id="q" type="search" data-model="q" value="${esc(U.q)}" placeholder="الاسم أو اسم المستخدم"></form>
-    <p class="note">مرتبين بساعات الأسبوع ده (من السبت ${P ? esc(P.weekStart) : ''}).</p><div id="plist">${list}</div></section>`;
+  if (!S.view) return `<section class="card"><h2>دوّر على حد</h2><p>سجّل دخول عشان تدوّر على ناس وتضيفهم.</p><a class="btn primary" href="/" data-link>دخول</a></section>`;
+  return `<section class="card"><h2>دوّر على حد</h2><div class="callout public">مفيش قايمة بكل الناس. اكتب اسم الشخص أو اسم المستخدم بتاعه عشان تلاقيه. ولو معاك لينك ملفه تقدر تفتحه علطول.</div>
+    <form data-form="search"><label class="f" for="q">الاسم أو اسم المستخدم</label><input id="q" type="search" data-model="q" value="${esc(U.q)}" placeholder="اكتب حرفين على الأقل" autocomplete="off"></form>
+    <div id="plist">${peopleListHtml(P)}</div></section>`;
 }
 function profilePage() {
   const v = S.ui.profile;
@@ -358,8 +358,8 @@ function pageFor(route) {
   if (route.name === 'groups' && v) return [groupsPage(), '/groups'];
   if (route.name === 'group' && v) return [groupPage(), '/groups'];
   if (!v) return [null, '/'];
-  if (route.name === 'friends') return [friendsPage(), '/people'];
-  if (route.name === 'dm') return [dmPage(), '/people'];
+  if (route.name === 'friends') return [friendsPage(), '/friends'];
+  if (route.name === 'dm') return [dmPage(), '/friends'];
   if (route.name === 'character') return [characterPage(), '/character'];
   if (route.name === 'log') return [logPage(), '/log'];
   if (route.name === 'account') return [accountPage(), '/account'];
@@ -371,7 +371,7 @@ function render() {
   const [inner, active] = pageFor(route);
   const y = window.scrollY;
   if (inner === null) $app.innerHTML = authPage();
-  else $app.innerHTML = shell(inner, active || (route.name === 'profile' ? '/people' : '/'));
+  else $app.innerHTML = shell(inner, active || (route.name === 'profile' ? '/friends' : '/'));
   window.scrollTo(0, y);
   updateLive();
 }
@@ -417,7 +417,7 @@ document.addEventListener('visibilitychange', () => {
 function parseRoute(p) {
   if (p === '/character') return { name: 'character' };
   if (p === '/log') return { name: 'log' };
-  if (p === '/people') return { name: 'people' };
+  if (p === '/people') return { name: 'friends' };
   if (p === '/account') return { name: 'account' };
   if (p === '/groups') return { name: 'groups' };
   if (p === '/friends') return { name: 'friends' };
@@ -434,21 +434,10 @@ async function go(path, push = true) {
   S.ui.err = '';
   window.scrollTo(0, 0);
   if (S.route.name !== 'friends' && S.route.name !== 'dm') refreshBadge();
-  if (S.route.name === 'people') {
-    S.ui.people = null; render();
-    try { S.ui.people = await api('GET', '/api/people' + (S.ui.q ? `?q=${encodeURIComponent(S.ui.q)}` : '')); } catch (e) { toast(e.message, true); }
-    if (S.route.name === 'people') render();
-    return;
-  }
-  if (S.route.name === 'profile') {
-    S.ui.profile = null; render();
-    try { S.ui.profile = (await api('GET', `/api/profile/${encodeURIComponent(S.route.user)}`)).view; } catch (e) { S.ui.profile = { error: e.message }; }
-    if (S.route.name === 'profile') render();
-    return;
-  }
   if (S.route.name === 'friends' && S.view) {
     S.ui.fr = null; render();
     try { S.ui.fr = await api('GET', '/api/friends'); S.unread = S.ui.fr.badge; } catch (e) { toast(e.message, true); }
+    await refreshSearch();
     if (S.route.name === 'friends') render();
     return;
   }
@@ -495,9 +484,8 @@ document.addEventListener('input', e => {
   if (e.target.dataset?.model === 'q') {
     clearTimeout(searchT);
     searchT = setTimeout(async () => {
-      try { S.ui.people = await api('GET', `/api/people?q=${encodeURIComponent(S.ui.q)}`); } catch {}
-      const f = document.getElementById('q'); const pos = f?.selectionStart;
-      if (S.route.name === 'people') { render(); const g = document.getElementById('q'); if (g) { g.focus(); g.setSelectionRange(pos, pos); } }
+      await refreshSearch();
+      const box = document.getElementById('plist'); if (box && S.route.name === 'friends') box.innerHTML = peopleListHtml(S.ui.people);
     }, 300);
   }
 });
@@ -650,13 +638,14 @@ const avatarOf = p => p.photoV ? `<img class="pimg" src="/api/photo/${encodeURIC
 function friendsPage() {
   const F = S.ui.fr;
   if (!F) return '<p class="loading">جاري التحميل…</p>';
+  const search = peoplePage();
   const row = (p, extra, link) => `<div class="prow"><a class="person" href="${link || '/u/' + encodeURIComponent(p.username)}" data-link>${avatarOf(p)}<div class="main"><b>${esc(p.displayName)}${p.unread ? ` <i class="badge">${ar(p.unread)}</i>` : ''}</b><span class="note">@${esc(p.username)}</span>${extra || ''}</div></a></div>`;
   const inc = F.incoming.map(p => `<div class="prow"><a class="person" href="/u/${encodeURIComponent(p.username)}" data-link>${avatarOf(p)}<div class="main"><b>${esc(p.displayName)}</b><span class="note">@${esc(p.username)} · عايز يبقى صاحبك</span></div></a><div class="pact">${friendBtns(p.username, 'received')}</div></div>`).join('');
   const fr = F.friends.map(p => row(p, p.last ? `<span class="note lastmsg">${p.last.mine ? 'انت: ' : ''}${esc(p.last.body)}</span>` : '<span class="note">ابدأ المحادثة</span>', '/m/' + encodeURIComponent(p.username))).join('');
   const out = F.outgoing.map(p => `<div class="prow"><a class="person" href="/u/${encodeURIComponent(p.username)}" data-link>${avatarOf(p)}<div class="main"><b>${esc(p.displayName)}</b><span class="note">@${esc(p.username)}</span></div></a><div class="pact">${friendBtns(p.username, 'sent')}</div></div>`).join('');
-  return `<section class="card"><h2>الأصحاب والرسايل</h2><p class="note">تقدر تتكلم مع حد بس لو بقيتوا أصحاب. الشات بينكم انتم الاتنين بس. ضيف أصحاب من <a href="/people" data-link>قايمة الناس</a>.</p></section>
+  return `${search}
   ${F.incoming.length ? `<section class="card"><h2>طلبات صداقة (${ar(F.incoming.length)})</h2>${inc}</section>` : ''}
-  <section class="card"><h2>أصحابي (${ar(F.friends.length)})</h2>${fr || '<p class="note">لسه معندكش أصحاب. ادخل على «الناس» وابعت طلب صداقة.</p>'}</section>
+  <section class="card"><h2>أصحابي (${ar(F.friends.length)})</h2>${fr || '<p class="note">لسه معندكش أصحاب. دوّر على حد فوق وابعتله طلب صداقة.</p>'}</section>
   ${F.outgoing.length ? `<section class="card"><h2>طلبات بعتّها</h2>${out}</section>` : ''}`;
 }
 function dmHtml(D) {
@@ -686,6 +675,10 @@ async function friendAct(url, body, sure) {
   try { const r = await api('POST', url, body); if (r.message) toast(r.message); } catch (err) { toast(err.message, true); }
   go(location.pathname, false); refreshBadge();
 }
+async function refreshSearch() {
+  const q = (S.ui.q || '').trim();
+  try { S.ui.people = q.length >= 2 ? await api('GET', `/api/search?q=${encodeURIComponent(q)}`) : { results: [], short: true }; } catch { S.ui.people = { results: [], short: true }; }
+}
 let dmBusy = false;
 async function pollDm() {
   const D = S.ui.dm;
@@ -701,7 +694,7 @@ async function pollDm() {
 setInterval(pollDm, 4000);
 setInterval(async () => {
   if (document.hidden || !S.view) return;
-  if (S.route?.name === 'friends') { try { S.ui.fr = await api('GET', '/api/friends'); S.unread = S.ui.fr.badge; if (S.route.name === 'friends') { const y = window.scrollY; render(); window.scrollTo(0, y); } } catch {} }
+  if (S.route?.name === 'friends') { if (document.activeElement?.id === 'q') return; try { S.ui.fr = await api('GET', '/api/friends'); S.unread = S.ui.fr.badge; await refreshSearch(); if (S.route.name === 'friends' && document.activeElement?.id !== 'q') { const y = window.scrollY; render(); window.scrollTo(0, y); } } catch {} }
   else refreshBadge();
 }, 20000);
 
@@ -714,13 +707,10 @@ let pubBusy = false;
 setInterval(async () => {
   if (document.hidden || pubBusy) return;
   const n = S.route?.name;
-  if (n !== 'people' && n !== 'profile') return;
+  if (n !== 'profile') return;
   pubBusy = true;
   try {
-    if (n === 'people') {
-      const P = await api('GET', '/api/people' + (S.ui.q ? `?q=${encodeURIComponent(S.ui.q)}` : ''));
-      if (S.route.name === 'people') { S.ui.people = P; const box = document.getElementById('plist'); if (box) box.innerHTML = peopleListHtml(P); }
-    } else {
+    {
       const pv = (await api('GET', `/api/profile/${encodeURIComponent(S.route.user)}`)).view;
       if (S.route.name === 'profile' && S.ui.profile && !S.ui.profile.error) { S.ui.profile = pv; render(); }
     }
