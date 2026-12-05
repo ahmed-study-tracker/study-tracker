@@ -20,6 +20,8 @@ async function api(method, url, body) {
   const r = await fetch(url, { method, headers: body !== undefined ? { 'content-type': 'application/json' } : {}, body: body !== undefined ? JSON.stringify(body) : undefined, credentials: 'same-origin' });
   let j = {};
   try { j = await r.json(); } catch {}
+  const sn = typeof j.now === 'number' ? j.now : j.view && typeof j.view.now === 'number' ? j.view.now : null;
+  if (sn !== null) S.skew = sn - Date.now();
   if (!r.ok) { const e = new Error(j.error || 'حصلت مشكلة. جرب تاني.'); e.status = r.status; throw e; }
   return j;
 }
@@ -230,12 +232,13 @@ function characterPage() {
     }).join('')}</div></section>`;
 }
 function logPage() { return `<section class="card"><h2>السجل</h2>${logHtml(S.view)}</section>`; }
+const peopleListHtml = P => P ? (P.people.length ? P.people.map(p => `<a class="person" href="/u/${encodeURIComponent(p.username)}" data-link>${pic(p, 44)}<div class="main"><b>${esc(p.displayName)}${p.running ? ' 🟢' : ''}</b>${p.running ? `<span class="note live-line">🟢 بيذاكر دلوقتي${p.subject ? ': ' + esc(p.subject) : ''} · ${liveEl(p.since)}</span>` : ''}<span class="note">@${esc(p.username)} · الأسبوع ده ${hoursText(p.weekMs)} · الإجمالي ${hoursText(p.totalMs)} · ${ar(p.studiedDays)} يوم</span></div></a>`).join('') : '<p class="note">مفيش حد بالاسم ده.</p>') : '<p class="note">جاري التحميل…</p>';
 function peoplePage() {
   const U = S.ui, P = U.people;
-  const list = P ? (P.people.length ? P.people.map(p => `<a class="person" href="/u/${encodeURIComponent(p.username)}" data-link>${pic(p, 44)}<div class="main"><b>${esc(p.displayName)}${p.running ? ' 🟢' : ''}</b><span class="note">@${esc(p.username)} · الأسبوع ده ${hoursText(p.weekMs)} · الإجمالي ${hoursText(p.totalMs)} · ${ar(p.studiedDays)} يوم</span></div></a>`).join('') : '<p class="note">مفيش حد بالاسم ده.</p>') : '<p class="note">جاري التحميل…</p>';
+  const list = peopleListHtml(P);
   return `<section class="card"><h2>الناس</h2><div class="callout public">كل الملفات عامة: أي حد يقدر يشوف ساعات مذاكرتك ومواضيعك وأيامك وسجلك وشخصيتك وفلوسك.</div>
     <form data-form="search"><label class="f" for="q">دوّر على حد</label><input id="q" type="search" data-model="q" value="${esc(U.q)}" placeholder="الاسم أو اسم المستخدم"></form>
-    <p class="note">مرتبين بساعات الأسبوع ده (من السبت ${P ? esc(P.weekStart) : ''}).</p>${list}</section>`;
+    <p class="note">مرتبين بساعات الأسبوع ده (من السبت ${P ? esc(P.weekStart) : ''}).</p><div id="plist">${list}</div></section>`;
 }
 function profilePage() {
   const v = S.ui.profile;
@@ -244,7 +247,7 @@ function profilePage() {
   const run = v.running;
   return `<section class="card">${v.user.photoV ? `<div class="bigpic"><img class="pimg" src="/api/photo/${encodeURIComponent(v.user.username)}?v=${v.user.photoV}" alt="" width="110" height="110"></div>` : ''}<h2>${esc(v.user.displayName)}</h2><p class="note">@${esc(v.user.username)}${v.isMe ? ' (ده ملفك)' : ''}</p>
     <div class="callout public"><b>ملف عام</b>أي حد معاه اللينك يقدر يشوف الصفحة دي. اللي ظاهر هنا: الساعات والمواضيع والأيام والسجل والشخصية واللبس والأثاث والفلوس.</div>
-    ${run ? `<p class="note">🟢 بيذاكر دلوقتي: <strong>${esc(subjName(run.subject))}</strong></p>` : ''}
+    ${run ? `<p class="note live-line">🟢 بيذاكر دلوقتي: <strong>${esc(subjName(run.subject))}</strong> · ${liveEl(run.since)}</p>` : ''}
     <div class="stats"><div class="stat"><b>${hoursText(v.allMs)}</b>إجمالي المذاكرة</div><div class="stat"><b>${ar(v.studiedDays)}</b>يوم ذاكره</div><div class="stat"><b>${hoursText(v.week.ms)}</b>الأسبوع ده</div><div class="stat"><b>${hoursText(v.todayMs)}</b>النهارده</div></div></section>
   <section class="card"><h2>المواضيع</h2>${v.subjectsTotal.length ? v.subjectsTotal.map(s => row(subjName(s.name), '', hoursText(s.ms))).join('') : '<p class="note">لسه مفيش مواضيع.</p>'}</section>
   <section class="card"><h2>الشخصية</h2><div class="preview">${avatar(v.equip, v.look, 120)}<div class="money"><span>معاه</span><b>${ar(v.balance)}</b><span>دولار</span></div></div>
@@ -274,9 +277,10 @@ function accountPage() {
 
 
 // ----- groups -----
-const statusText = m => m.studying ? `🟢 بيذاكر دلوقتي${m.subject ? ': ' + m.subject : ''}` : 'مش بيذاكر دلوقتي';
+const liveEl = since => `<b class="live" dir="ltr" data-since="${since}">${clock(Math.max(0, Date.now() + (S.skew || 0) - since))}</b>`;
+const statusHtml = m => m.studying ? `🟢 بيذاكر دلوقتي${m.subject ? ': ' + esc(m.subject) : ''} · ${liveEl(m.since)}` : 'مش بيذاكر دلوقتي';
 function membersHtml(ms) {
-  return ms.slice().sort((a, b) => (b.studying - a.studying) || (b.todayMs - a.todayMs)).map(m => `<a class="person" href="/u/${encodeURIComponent(m.username)}" data-link>${pic(m, 44)}<div class="main"><b>${esc(m.displayName)}</b><span class="note">${esc(statusText(m))}</span><span class="note">النهارده ${hoursText(m.todayMs)} · الأسبوع ${hoursText(m.weekMs)}</span></div></a>`).join('');
+  return ms.slice().sort((a, b) => (b.studying - a.studying) || (b.todayMs - a.todayMs)).map(m => `<a class="person" href="/u/${encodeURIComponent(m.username)}" data-link>${pic(m, 44)}<div class="main"><b>${esc(m.displayName)}</b><span class="note">${statusHtml(m)}</span><span class="note">النهارده ${hoursText(m.todayMs)} · الأسبوع ${hoursText(m.weekMs)}</span></div></a>`).join('');
 }
 const tfmt = ms => new Date(ms).toLocaleString('ar-EG', { hour: '2-digit', minute: '2-digit', hour12: false, day: 'numeric', month: 'short', timeZone: S.view?.tz });
 function chatHtml(G) {
@@ -601,3 +605,27 @@ document.addEventListener('change', async e => {
   try { data = await shrinkPhoto(file); } catch { return toast('معرفتش أقرأ الصورة دي. جرّب صورة تانية.', true); }
   await act('/api/account/photo', { photo: data });
 });
+
+
+// ----- public "studying now": tick every second, refetch gently -----
+setInterval(() => {
+  const base = Date.now() + (S.skew || 0);
+  document.querySelectorAll('.live[data-since]').forEach(el => { el.textContent = clock(Math.max(0, base - Number(el.dataset.since))); });
+}, 1000);
+let pubBusy = false;
+setInterval(async () => {
+  if (document.hidden || pubBusy) return;
+  const n = S.route?.name;
+  if (n !== 'people' && n !== 'profile') return;
+  pubBusy = true;
+  try {
+    if (n === 'people') {
+      const P = await api('GET', '/api/people' + (S.ui.q ? `?q=${encodeURIComponent(S.ui.q)}` : ''));
+      if (S.route.name === 'people') { S.ui.people = P; const box = document.getElementById('plist'); if (box) box.innerHTML = peopleListHtml(P); }
+    } else {
+      const pv = (await api('GET', `/api/profile/${encodeURIComponent(S.route.user)}`)).view;
+      if (S.route.name === 'profile' && S.ui.profile && !S.ui.profile.error) { S.ui.profile = pv; render(); }
+    }
+  } catch {}
+  pubBusy = false;
+}, 20000);
