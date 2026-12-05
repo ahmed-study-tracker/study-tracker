@@ -134,6 +134,8 @@ a { color:#67e8f9; }
 .badge { display:inline-block; font-style:normal; font-size:11px; font-weight:700; min-width:18px; padding:1px 5px; border-radius:999px; background:#ff4d6d; color:#fff; text-align:center; box-shadow:0 0 10px rgba(255,77,109,.6); vertical-align:middle; }
 .msgbtn .badge { position:absolute; top:-2px; inset-inline-end:-4px; }
 .badge[hidden] { display:none; }
+.badge.mut { background:rgba(34,211,238,.16); color:var(--teal); box-shadow:0 0 10px rgba(34,211,238,.35); }
+.badge.warn { background:#f59e0b; box-shadow:0 0 10px rgba(245,158,11,.55); }
 .prow { display:flex; align-items:center; gap:8px; border-bottom:1px solid var(--hair); }
 .prow:last-child { border-bottom:0; } .prow .person { flex:1; min-width:0; border-bottom:0; }
 .pact { display:flex; flex-direction:column; gap:6px; align-items:stretch; flex:none; } .pact .note { text-align:center; margin:0; }
