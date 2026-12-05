@@ -78,7 +78,7 @@ function closeDays(state, today, days) {
 }
 
 async function loadUser(q, userId, now) {
-  const [u] = await q('SELECT id, username, display_name, tz, created_at FROM users WHERE id = $1', [userId]);
+  const [u] = await q('SELECT id, username, display_name, tz, created_at, photo_v FROM users WHERE id = $1', [userId]);
   if (!u) return null;
   const tz = validTz(u.tz) ? u.tz : DEFAULT_TZ;
   const today = dayKey(now, tz);
@@ -117,7 +117,7 @@ async function buildView(ctx, { mine }) {
   const nb = nextBoundary(now, tz);
   const view = {
     now, tz, today, nextBoundary: nb,
-    user: { username: user.username, displayName: user.display_name, joined: user.created_at },
+    user: { username: user.username, displayName: user.display_name, joined: user.created_at, photoV: Number(user.photo_v) || 0 },
     running: state.run ? { since: state.run, subject: state.subject } : null,
     todayMs: days.get(today)?.ms || 0,
     allMs: [...days.values()].reduce((a, d) => a + d.ms, 0),
@@ -177,7 +177,7 @@ export async function createApp(db) {
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use((req, res, next) => {
-    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'same-origin');
     next();
@@ -411,6 +411,29 @@ export async function createApp(db) {
     await ctx.q('UPDATE users SET display_name = $2 WHERE id = $1', [ctx.id, name]);
     return { message: 'اتغير الاسم.' };
   }));
+  const PHOTO_MAX_B64 = 150000; // about 110 KB; the browser sends about 20 KB
+  app.post('/api/account/photo', mutate(async (ctx, b) => {
+    limit(`photo:${ctx.id}`, 20, 3600000);
+    if (b.photo === null || b.photo === '') {
+      await ctx.q("UPDATE users SET photo = NULL, photo_v = 0 WHERE id = $1", [ctx.id]);
+      return { message: 'اتشالت الصورة.' };
+    }
+    const m = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(String(b.photo || ''));
+    if (!m) throw bad('الصورة لازم تكون صورة عادية (JPG أو PNG).');
+    if (m[1].length > PHOTO_MAX_B64) throw bad('الصورة كبيرة أوي. اختار صورة أصغر.');
+    const buf = Buffer.from(m[1], 'base64');
+    if (buf.length < 100 || buf[0] !== 0xff || buf[1] !== 0xd8 || buf[2] !== 0xff) throw bad('الملف ده مش صورة صالحة.');
+    await ctx.q('UPDATE users SET photo = $2, photo_v = $3 WHERE id = $1', [ctx.id, m[1], Date.now()]);
+    return { message: 'اتحفظت الصورة.' };
+  }));
+  app.get('/api/photo/:username', wrap(async (req, res) => {
+    const [u] = await db.query('SELECT photo FROM users WHERE username = $1', [String(req.params.username).toLowerCase()]);
+    if (!u || !u.photo) throw new HttpError(404, 'مفيش صورة.');
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.send(Buffer.from(u.photo, 'base64'));
+  }));
   app.post('/api/account/password', wrap(async (req, res) => {
     const uid = await authUser(req);
     if (!uid) throw new HttpError(401, 'لازم تسجل دخول.');
@@ -490,7 +513,7 @@ export async function createApp(db) {
     const now = clock();
     const ws = weekStartKey(dayKey(now, DEFAULT_TZ));
     const rows = await db.query(`
-      SELECT u.id, u.username, u.display_name, s.data,
+      SELECT u.id, u.username, u.display_name, u.photo_v, s.data,
         COALESCE(t.total, 0)::bigint AS total, COALESCE(t.week, 0)::bigint AS week, COALESCE(t.days, 0)::bigint AS days
       FROM users u
       JOIN user_state s ON s.user_id = u.id
@@ -498,7 +521,7 @@ export async function createApp(db) {
                  FROM study_sessions WHERE deleted_at IS NULL GROUP BY user_id) t ON t.user_id = u.id
       WHERE ($2 = '' OR lower(u.username) LIKE '%' || $2 || '%' OR lower(u.display_name) LIKE '%' || $2 || '%')
       ORDER BY week DESC, total DESC, u.id ASC LIMIT 100`, [ws, qs]);
-    res.json({ weekStart: ws, people: rows.map(r => { const s = JSON.parse(r.data); return { username: r.username, displayName: r.display_name, totalMs: r.total, weekMs: r.week, studiedDays: r.days, look: s.look, equip: s.equip, running: !!s.run }; }) });
+    res.json({ weekStart: ws, people: rows.map(r => { const s = JSON.parse(r.data); return { username: r.username, displayName: r.display_name, photoV: Number(r.photo_v) || 0, totalMs: r.total, weekMs: r.week, studiedDays: r.days, look: s.look, equip: s.equip, running: !!s.run }; }) });
   }));
   app.get('/api/profile/:username', wrap(async (req, res) => {
     const [u] = await db.query('SELECT id FROM users WHERE username = $1', [String(req.params.username).toLowerCase()]);
@@ -525,7 +548,7 @@ export async function createApp(db) {
   // Live status and study hours for every member (read only, no side effects).
   async function memberStatus(q, gid) {
     const now = clock();
-    const rows = await q('SELECT u.id, u.username, u.display_name, u.tz, s.data FROM group_members m JOIN users u ON u.id = m.user_id JOIN user_state s ON s.user_id = u.id WHERE m.group_id = $1 ORDER BY m.joined_at', [gid]);
+    const rows = await q('SELECT u.id, u.username, u.display_name, u.photo_v, u.tz, s.data FROM group_members m JOIN users u ON u.id = m.user_id JOIN user_state s ON s.user_id = u.id WHERE m.group_id = $1 ORDER BY m.joined_at', [gid]);
     const ids = rows.map(r => r.id);
     const lows = rows.map(r => weekStartKey(dayKey(now, validTz(r.tz) ? r.tz : DEFAULT_TZ))).sort();
     const sums = await q('SELECT user_id, day, SUM(end_ms - start_ms)::bigint AS ms FROM study_sessions WHERE user_id = ANY($1) AND day >= $2 AND deleted_at IS NULL GROUP BY user_id, day', [ids, lows[0] || '0000']);
@@ -536,11 +559,11 @@ export async function createApp(db) {
       const mine = new Map(sums.filter(x => x.user_id === r.id).map(x => [x.day, x.ms]));
       if (st.run) for (const p of split(st.run, now, tz)) mine.set(p.day, (mine.get(p.day) || 0) + p.end - p.start);
       let week = 0; for (const [k, ms] of mine) if (k >= ws) week += ms;
-      return { userId: r.id, username: r.username, displayName: r.display_name, studying: !!st.run, subject: st.run ? st.subject : '', since: st.run || null, todayMs: mine.get(today) || 0, weekMs: week, look: st.look, equip: st.equip };
+      return { userId: r.id, username: r.username, displayName: r.display_name, photoV: Number(r.photo_v) || 0, studying: !!st.run, subject: st.run ? st.subject : '', since: st.run || null, todayMs: mine.get(today) || 0, weekMs: week, look: st.look, equip: st.equip };
     });
   }
-  const msgOut = (r, uid, ownerId) => ({ id: r.id, userId: r.user_id, username: r.username, displayName: r.display_name, at: r.created_at, deleted: !!r.deleted_at, body: r.deleted_at ? '' : r.body, mine: r.user_id === uid });
-  const MSG_SQL = 'SELECT m.id, m.user_id, m.body, m.created_at, m.deleted_at, u.username, u.display_name FROM group_messages m JOIN users u ON u.id = m.user_id';
+  const msgOut = (r, uid, ownerId) => ({ id: r.id, userId: r.user_id, username: r.username, displayName: r.display_name, photoV: Number(r.photo_v) || 0, at: r.created_at, deleted: !!r.deleted_at, body: r.deleted_at ? '' : r.body, mine: r.user_id === uid });
+  const MSG_SQL = 'SELECT m.id, m.user_id, m.body, m.created_at, m.deleted_at, u.username, u.display_name, u.photo_v FROM group_messages m JOIN users u ON u.id = m.user_id';
 
   app.get('/api/groups', wrap(async (req, res) => {
     const uid = await needUser(req);
