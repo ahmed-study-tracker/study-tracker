@@ -312,6 +312,7 @@ function groupPage() {
   return `<section class="card"><h2>${esc(g.name)}</h2>${g.description ? `<p>${esc(g.description)}</p>` : ''}
     <p class="note">${ar(G.info.members.length)} عضو · ${ar(studying)} بيذاكروا دلوقتي</p>
     <div class="callout public"><b>كود الدخول: <span dir="ltr">${esc(g.code)}</span></b>أي حد معاه الكود أو اللينك يقدر يدخل الجروب. <span dir="ltr">${esc(link)}</span><div class="actions"><button class="small" data-action="copylink" data-v="${esc(link)}">انسخ لينك الدعوة</button>${g.isOwner ? '<button class="small" data-action="newcode">غيّر الكود</button>' : ''}</div></div></section>
+  <section class="card"><h2>مكالمة مذاكرة</h2><p class="note">${G.info.callCount ? `${ar(G.info.callCount)} في المكالمة دلوقتي.` : 'مفيش حد في المكالمة دلوقتي.'} الصوت والصورة بيمشوا مباشرة بين الأجهزة. الكاميرا والمايك بيتفتحوا بس لما تدخل، وبيتقفلوا لما تخرج.</p><div class="actions"><button class="primary" data-action="joincall" data-g="${g.id}">ادخل المكالمة</button></div></section>
   <section class="card"><h2>الأعضاء</h2><div id="members">${membersHtml(G.info.members)}</div>
     ${g.isOwner ? `<details><summary class="note">شيل عضو</summary>${G.info.members.filter(m => m.userId !== G.info.me).map(m => `<div class="row"><span>${esc(m.displayName)}</span><button class="small ghost" data-action="kick" data-id="${m.userId}">شيله</button></div>`).join('') || '<p class="note">مفيش حد تاني.</p>'}</details>` : ''}</section>
   <section class="card"><h2>الشات</h2><div id="chatlist" class="chatlist" role="log" aria-live="polite">${chatHtml(G)}</div>
@@ -549,6 +550,12 @@ document.addEventListener('click', async e => {
     case 'slot': U.slot = d.v; return render();
     case 'ask': U.ask = true; return render();
     case 'cancelask': U.ask = false; U.draft = ''; return render();
+    case 'joincall': {
+      b.disabled = true;
+      try { const m = await import('/call.js'); await m.startCall(Number(d.g), S.view && S.view.user ? (S.view.user.displayName || S.view.user.username) : '', msg => { toast(msg, true); go(location.pathname, false); }); }
+      catch (err) { toast('مقدرناش نفتح المكالمة. جرب تاني.', true); }
+      b.disabled = false; return;
+    }
     case 'fr-add': return void friendAct('/api/friends/request', { username: d.u });
     case 'fr-yes': return void friendAct('/api/friends/respond', { username: d.u, accept: true });
     case 'fr-no': return void friendAct('/api/friends/respond', { username: d.u, accept: false });
