@@ -416,6 +416,17 @@ export async function createApp(db) {
     await ctx.q('UPDATE users SET display_name = $2 WHERE id = $1', [ctx.id, name]);
     return { message: 'اتغير الاسم.' };
   }));
+  const MSG_PHOTO_MAX_B64 = 400000; // about 300 KB on disk; the browser sends about 60-150 KB
+  const dim = v => { const n = Math.round(Number(v)); return n >= 20 && n <= 6000 ? n : null; };
+  function readMsgPhoto(b) {
+    if (!b || b.photo === undefined || b.photo === null || b.photo === '') return null;
+    const m = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(String(b.photo));
+    if (!m) throw bad('الملف ده مش صورة. اختار صورة JPG أو PNG.');
+    if (m[1].length > MSG_PHOTO_MAX_B64) throw bad('الصورة كبيرة أوي. اختار صورة أصغر.');
+    const buf = Buffer.from(m[1], 'base64');
+    if (buf.length < 100 || buf[0] !== 0xff || buf[1] !== 0xd8 || buf[2] !== 0xff) throw bad('الملف ده مش صورة صالحة.');
+    return { b64: m[1], w: dim(b.w), h: dim(b.h) };
+  }
   const PHOTO_MAX_B64 = 150000; // about 110 KB; the browser sends about 20 KB
   app.post('/api/account/photo', mutate(async (ctx, b) => {
     limit(`photo:${ctx.id}`, 20, 3600000);
@@ -570,8 +581,8 @@ export async function createApp(db) {
       return { userId: r.id, username: r.username, displayName: r.display_name, photoV: Number(r.photo_v) || 0, studying: isLive(st.run, now), subject: isLive(st.run, now) ? st.subject : '', since: isLive(st.run, now) ? st.run : null, todayMs: mine.get(today) || 0, weekMs: week, look: st.look, equip: st.equip };
     });
   }
-  const msgOut = (r, uid, ownerId) => ({ id: r.id, userId: r.user_id, username: r.username, displayName: r.display_name, photoV: Number(r.photo_v) || 0, at: r.created_at, deleted: !!r.deleted_at, body: r.deleted_at ? '' : r.body, mine: r.user_id === uid });
-  const MSG_SQL = 'SELECT m.id, m.user_id, m.body, m.created_at, m.deleted_at, u.username, u.display_name, u.photo_v FROM group_messages m JOIN users u ON u.id = m.user_id';
+  const msgOut = (r, uid, ownerId) => ({ id: r.id, userId: r.user_id, username: r.username, displayName: r.display_name, photoV: Number(r.photo_v) || 0, at: r.created_at, deleted: !!r.deleted_at, body: r.deleted_at ? '' : r.body, photo: !!r.has_photo && !r.deleted_at, w: r.photo_w || 0, h: r.photo_h || 0, mine: r.user_id === uid });
+  const MSG_SQL = 'SELECT m.id, m.user_id, m.body, m.created_at, m.deleted_at, m.photo_w, m.photo_h, m.photo IS NOT NULL AS has_photo, u.username, u.display_name, u.photo_v FROM group_messages m JOIN users u ON u.id = m.user_id';
 
   app.get('/api/groups', wrap(async (req, res) => {
     const uid = await needUser(req);
@@ -651,10 +662,23 @@ export async function createApp(db) {
     limit(`msg:${uid}`, 30, 60000);
     const g = await membership(db.query, req.params.id, uid);
     const body = cleanText(req.body.body, 1000);
-    if (!body) throw bad('اكتب رسالة.');
-    const [m] = await db.query('INSERT INTO group_messages (group_id, user_id, body, created_at) VALUES ($1,$2,$3,$4) RETURNING id', [g.id, uid, body, clock()]);
+    const ph = readMsgPhoto(req.body);
+    if (!body && !ph) throw bad('اكتب رسالة أو ابعت صورة.');
+    if (ph) limit(`gphoto:${uid}`, 40, 3600000);
+    const [m] = await db.query('INSERT INTO group_messages (group_id, user_id, body, created_at, photo, photo_w, photo_h) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id', [g.id, uid, body, clock(), ph ? ph.b64 : null, ph ? ph.w : null, ph ? ph.h : null]);
     const [r] = await db.query(`${MSG_SQL} WHERE m.id = $1`, [m.id]);
     res.json({ message: msgOut(r, uid) });
+  }));
+  // Photos are served one at a time so a conversation with many of them still loads fast.
+  app.get('/api/groups/:id/messages/:mid/photo', wrap(async (req, res) => {
+    const uid = await needUser(req);
+    const g = await membership(db.query, req.params.id, uid);
+    const [m] = await db.query('SELECT photo FROM group_messages WHERE id = $1 AND group_id = $2 AND deleted_at IS NULL', [Number(req.params.mid), g.id]);
+    if (!m || !m.photo) throw new HttpError(404, 'مفيش صورة.');
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+    res.send(Buffer.from(m.photo, 'base64'));
   }));
   // Messages are never erased: deleting hides the text but keeps the row.
   app.post('/api/groups/:id/messages/:mid/delete', wrap(async (req, res) => {
@@ -789,25 +813,38 @@ export async function createApp(db) {
     const lim = 50;
     const cond = '((from_id = $1 AND to_id = $2) OR (from_id = $2 AND to_id = $1))';
     let rows, hasMore = false;
-    if (after > 0) rows = await db.query(`SELECT id, from_id, body, created_at FROM dm_messages WHERE ${cond} AND id > $3 ORDER BY id ASC LIMIT 200`, [uid, peer.id, after]);
+    const DM_COLS = 'id, from_id, body, created_at, photo_w, photo_h, photo IS NOT NULL AS has_photo';
+    if (after > 0) rows = await db.query(`SELECT ${DM_COLS} FROM dm_messages WHERE ${cond} AND id > $3 ORDER BY id ASC LIMIT 200`, [uid, peer.id, after]);
     else {
-      rows = await db.query(`SELECT id, from_id, body, created_at FROM dm_messages WHERE ${cond} ${before > 0 ? 'AND id < $3' : ''} ORDER BY id DESC LIMIT ${lim + 1}`, before > 0 ? [uid, peer.id, before] : [uid, peer.id]);
+      rows = await db.query(`SELECT ${DM_COLS} FROM dm_messages WHERE ${cond} ${before > 0 ? 'AND id < $3' : ''} ORDER BY id DESC LIMIT ${lim + 1}`, before > 0 ? [uid, peer.id, before] : [uid, peer.id]);
       hasMore = rows.length > lim; rows = rows.slice(0, lim).reverse();
     }
     const [mx] = await db.query('SELECT COALESCE(MAX(id), 0) AS m FROM dm_messages WHERE from_id = $2 AND to_id = $1', [uid, peer.id]);
     if (mx.m > 0) await db.query('INSERT INTO dm_reads (user_id, peer_id, last_read_id) VALUES ($1, $2, $3) ON CONFLICT (user_id, peer_id) DO UPDATE SET last_read_id = GREATEST(dm_reads.last_read_id, EXCLUDED.last_read_id)', [uid, peer.id, mx.m]);
-    res.json({ peer: peerOut(peer), messages: rows.map(r => ({ id: r.id, mine: r.from_id === uid, body: r.body, at: r.created_at })), hasMore, now: clock() });
+    res.json({ peer: peerOut(peer), messages: rows.map(r => ({ id: r.id, mine: r.from_id === uid, body: r.body, photo: !!r.has_photo, w: r.photo_w || 0, h: r.photo_h || 0, at: r.created_at })), hasMore, now: clock() });
   }));
   app.post('/api/dm/:username', wrap(async (req, res) => {
     const uid = await needUser(req); limit(`dm:${uid}`, 40, 60000);
     const peer = await friendOnly(uid, req.params.username);
     const body = cleanText(req.body?.body, 1000);
-    if (!body) throw bad('اكتب رسالة.');
-    const [m] = await db.query('INSERT INTO dm_messages (from_id, to_id, body, created_at) VALUES ($1, $2, $3, $4) RETURNING id, created_at', [uid, peer.id, body, clock()]);
-    res.json({ message: { id: m.id, mine: true, body, at: m.created_at } });
+    const ph = readMsgPhoto(req.body);
+    if (!body && !ph) throw bad('اكتب رسالة أو ابعت صورة.');
+    if (ph) limit(`dmphoto:${uid}`, 40, 3600000);
+    const [m] = await db.query('INSERT INTO dm_messages (from_id, to_id, body, created_at, photo, photo_w, photo_h) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, created_at', [uid, peer.id, body, clock(), ph ? ph.b64 : null, ph ? ph.w : null, ph ? ph.h : null]);
+    res.json({ message: { id: m.id, mine: true, body, photo: !!ph, w: ph ? ph.w : 0, h: ph ? ph.h : 0, at: m.created_at } });
   }));
 
-  app.get(['/', '/character', '/log', '/people', '/account', '/groups', '/friends', '/m/:name', '/g/:id', '/join/:code', '/u/:name'], (req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.sendFile(path.join(__dirname, 'public', 'index.html')); });
+  // A private photo is visible only to the two friends in the conversation.
+  app.get('/api/dm/photo/:mid', wrap(async (req, res) => {
+    const uid = await needUser(req);
+    const [m] = await db.query('SELECT photo FROM dm_messages WHERE id = $1 AND (from_id = $2 OR to_id = $2)', [Number(req.params.mid), uid]);
+    if (!m || !m.photo) throw new HttpError(404, 'مفيش صورة.');
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+    res.send(Buffer.from(m.photo, 'base64'));
+  }));
+  app.get(['/', '/character', '/log', '/people', '/account', '/groups', '/friends', '/m/:name', '/g/:id', '/g/:id/chat', '/join/:code', '/u/:name'], (req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.sendFile(path.join(__dirname, 'public', 'index.html')); });
   app.use('/api', (req, res) => res.status(404).json({ error: 'مش موجود.' }));
   app.use((err, req, res, next) => {
     if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
