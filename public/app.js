@@ -434,6 +434,12 @@ async function go(path, push = true) {
   S.ui.err = '';
   window.scrollTo(0, 0);
   if (S.route.name !== 'friends' && S.route.name !== 'dm') refreshBadge();
+  if (S.route.name === 'profile') {
+    S.ui.profile = null; render();
+    try { S.ui.profile = (await api('GET', `/api/profile/${encodeURIComponent(S.route.user)}`)).view; } catch (e) { S.ui.profile = { error: e.message }; }
+    if (S.route.name === 'profile') render();
+    return;
+  }
   if (S.route.name === 'friends' && S.view) {
     S.ui.fr = null; render();
     try { S.ui.fr = await api('GET', '/api/friends'); S.unread = S.ui.fr.badge; } catch (e) { toast(e.message, true); }
