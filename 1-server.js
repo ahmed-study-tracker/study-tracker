@@ -1,0 +1,686 @@
+import express from 'express';
+import crypto from 'node:crypto';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { openDb } from './db.js';
+import { catalog, clothes, furniture, foods, lookOptions, defaultLook, FOOD_TARGET } from './catalog.js';
+import { dayKey, keyAdd, weekStartKey, weekEndKey, noonOf, split, nextBoundary, validTz } from './logic.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PROD = process.env.NODE_ENV === 'production';
+const PORT = Number(process.env.PORT || 3000);
+const DEFAULT_TZ = 'Africa/Cairo';
+const BLOCK = 'مينفعش، الدولارات اللي في الجلسة دي اتصرفت على حاجات اشتريتها. لو اتمسحت أو اتقلّت هيبقى رصيدك بالسالب. اجمع دولارات أكتر الأول.';
+
+let skew = 0;
+export const clock = () => Date.now() + skew;
+// Test hook only: lets tests move the clock forward. Ignored in production.
+export const setSkew = ms => { if (!PROD) skew = ms; };
+
+export class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+const bad = msg => new HttpError(400, msg);
+
+// ---------- state ----------
+const emptyPet = () => ({ health: 100, strikes: 0, checked: '', foodSpent: 0, forfeited: 0, meals: [], resets: 0, lastReset: '' });
+const newState = today => ({ run: null, subject: '', shop: { owned: [], spent: 0, paid: {} }, pet: { ...emptyPet(), checked: keyAdd(today, -1) }, equip: {}, look: { ...defaultLook }, target: 4, wtarget: 20 });
+
+const clothById = id => clothes.find(c => c.id === id);
+const itemById = id => furniture.find(c => c.id === id);
+const foodById = id => foods.find(c => c.id === id);
+
+async function dayMap(q, userId) {
+  const rows = await q(`SELECT day, subject, SUM(end_ms - start_ms)::bigint AS ms FROM study_sessions WHERE user_id = $1 AND deleted_at IS NULL GROUP BY day, subject`, [userId]);
+  const days = new Map();
+  for (const r of rows) {
+    const d = days.get(r.day) || { ms: 0, subjects: new Map() };
+    d.ms += r.ms;
+    d.subjects.set(r.subject || '', (d.subjects.get(r.subject || '') || 0) + r.ms);
+    days.set(r.day, d);
+  }
+  return days;
+}
+function addLive(days, state, now, tz) {
+  if (!state.run) return;
+  for (const p of split(state.run, now, tz)) {
+    const d = days.get(p.day) || { ms: 0, subjects: new Map() };
+    d.ms += p.end - p.start;
+    d.subjects.set(state.subject || '', (d.subjects.get(state.subject || '') || 0) + (p.end - p.start));
+    days.set(p.day, d);
+  }
+}
+const earnedOf = (days, upTo) => { let e = 0; for (const [k, d] of days) if (!upTo || k <= upTo) e += Math.floor(d.ms / 60000); return e; };
+const totalSpent = s => s.shop.spent + s.pet.foodSpent + (s.pet.forfeited || 0);
+
+// Day close: for every closed study day since the last check, apply the health and food rules.
+// Death sets the money to zero as of the end of the day that killed the character.
+function closeDays(state, today, days) {
+  const pet = state.pet;
+  const yest = keyAdd(today, -1);
+  if (!pet.checked) { pet.checked = yest; return true; }
+  if (pet.checked >= yest) return false;
+  let wiped = false;
+  let guard = 0;
+  for (let d = keyAdd(pet.checked, 1); d <= yest && guard < 4000; d = keyAdd(d, 1), guard++) {
+    const fed = pet.meals.filter(m => m[0] === d).reduce((a, m) => a + m[2], 0) >= FOOD_TARGET;
+    if (fed) { pet.strikes = 0; pet.health = 100; }
+    else if (pet.strikes === 0) { pet.strikes = 1; pet.health = 50; }
+    else {
+      wiped = true; pet.strikes = 0; pet.health = 100; pet.resets += 1; pet.lastReset = today;
+      pet.forfeited = (pet.forfeited || 0) + Math.max(0, earnedOf(days, d) - totalSpent(state));
+      state.shop.owned = []; state.shop.paid = {};
+      state.equip = {};
+    }
+  }
+  pet.checked = yest;
+  const cut = keyAdd(today, -10);
+  pet.meals = pet.meals.filter(m => m[0] >= cut);
+  return true;
+}
+
+async function loadUser(q, userId, now) {
+  const [u] = await q('SELECT id, username, display_name, tz, created_at FROM users WHERE id = $1', [userId]);
+  if (!u) return null;
+  const tz = validTz(u.tz) ? u.tz : DEFAULT_TZ;
+  const today = dayKey(now, tz);
+  const [row] = await q('SELECT data FROM user_state WHERE user_id = $1', [userId]);
+  let state = row ? JSON.parse(row.data) : null;
+  let dirty = false;
+  if (!state) { state = newState(today); dirty = true; }
+  const days = await dayMap(q, userId);
+  addLive(days, state, now, tz);
+  if (closeDays(state, today, days)) dirty = true;
+  if (dirty) await q(`INSERT INTO user_state (user_id, data) VALUES ($1, $2) ON CONFLICT (user_id) DO UPDATE SET data = EXCLUDED.data`, [userId, JSON.stringify(state)]);
+  return { q, user: u, tz, today, now, state, days, id: userId };
+}
+const saveState = (ctx) => ctx.q(`UPDATE user_state SET data = $2 WHERE user_id = $1`, [ctx.id, JSON.stringify(ctx.state)]);
+
+// ---------- view ----------
+async function buildView(ctx, { mine }) {
+  const { q, state, days, tz, today, now, user } = ctx;
+  const earned = earnedOf(days);
+  const spentAll = totalSpent(state);
+  const balance = Math.max(0, earned - spentAll);
+  const dayList = [...days.entries()].filter(([, d]) => d.ms >= 1000).sort((a, b) => (a[0] < b[0] ? 1 : -1)).map(([day, d]) => ({
+    day, ms: d.ms, subjects: [...d.subjects.entries()].filter(([, ms]) => ms > 0).map(([name, ms]) => ({ name, ms })).sort((a, b) => b.ms - a.ms),
+  }));
+  const wStart = weekStartKey(today);
+  const wMap = new Map();
+  for (const d of dayList) { const w = weekStartKey(d.day); (wMap.get(w) || wMap.set(w, []).get(w)).push(d); }
+  const weeks = [...wMap.entries()].sort((a, b) => (a[0] < b[0] ? 1 : -1)).map(([ws, ds]) => {
+    const ms = ds.reduce((a, d) => a + d.ms, 0);
+    return { start: ws, end: weekEndKey(ws), ms, pct: Math.floor(ms / (state.wtarget * 3600000) * 100), days: ds.slice().sort((a, b) => (a.day < b.day ? -1 : 1)) };
+  });
+  const subj = new Map();
+  for (const d of days.values()) for (const [n, ms] of d.subjects) subj.set(n, (subj.get(n) || 0) + ms);
+  const meals = state.pet.meals.filter(m => m[0] === today);
+  const foodToday = meals.reduce((a, m) => a + m[2], 0);
+  const nb = nextBoundary(now, tz);
+  const view = {
+    now, tz, today, nextBoundary: nb,
+    user: { username: user.username, displayName: user.display_name, joined: user.created_at },
+    running: state.run ? { since: state.run, subject: state.subject } : null,
+    todayMs: days.get(today)?.ms || 0,
+    allMs: [...days.values()].reduce((a, d) => a + d.ms, 0),
+    studiedDays: dayList.length,
+    subjectsTotal: [...subj.entries()].map(([name, ms]) => ({ name, ms })).sort((a, b) => b.ms - a.ms),
+    earned, balance,
+    spent: { shop: state.shop.spent, food: state.pet.foodSpent, death: state.pet.forfeited || 0, total: spentAll },
+    owned: state.shop.owned, paid: state.shop.paid, equip: state.equip, look: state.look,
+    pet: { health: state.pet.health, strikes: state.pet.strikes, resets: state.pet.resets, lastReset: state.pet.lastReset, foodToday, fedToday: foodToday >= FOOD_TARGET },
+    target: state.target, wtarget: state.wtarget,
+    week: { start: wStart, end: weekEndKey(wStart), ms: weeks.find(w => w.start === wStart)?.ms || 0 },
+    days: dayList, weeks,
+  };
+  if (mine) {
+    view.todaySessions = (await q(`SELECT id, start_ms, end_ms, subject, manual FROM study_sessions WHERE user_id = $1 AND day = $2 AND deleted_at IS NULL ORDER BY start_ms`, [ctx.id, today]))
+      .map(r => ({ id: r.id, start: r.start_ms, end: r.end_ms, subject: r.subject, manual: r.manual }));
+    view.manual = (await q(`SELECT id, day, start_ms, end_ms, subject FROM study_sessions WHERE user_id = $1 AND manual AND deleted_at IS NULL ORDER BY day DESC, id DESC LIMIT 300`, [ctx.id]))
+      .map(r => ({ id: r.id, day: r.day, ms: r.end_ms - r.start_ms, subject: r.subject }));
+  }
+  return view;
+}
+
+// ---------- auth ----------
+const hashToken = t => crypto.createHash('sha256').update(t).digest('hex');
+function hashPw(pw) {
+  const salt = crypto.randomBytes(16);
+  const h = crypto.scryptSync(pw, salt, 64);
+  return `scrypt$${salt.toString('hex')}$${h.toString('hex')}`;
+}
+function checkPw(pw, stored) {
+  const [, s, h] = String(stored).split('$');
+  if (!s || !h) return false;
+  const t = crypto.scryptSync(pw, Buffer.from(s, 'hex'), 64);
+  const want = Buffer.from(h, 'hex');
+  return want.length === t.length && crypto.timingSafeEqual(t, want);
+}
+const RC_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const newRecoveryCode = () => { const c = Array.from(crypto.randomBytes(12), b => RC_ALPHABET[b % RC_ALPHABET.length]).join(''); return `${c.slice(0, 4)}-${c.slice(4, 8)}-${c.slice(8, 12)}`; };
+const normRecovery = c => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const buckets = new Map();
+function limit(key, max, windowMs) {
+  const now = clock();
+  const b = (buckets.get(key) || []).filter(t => now - t < windowMs);
+  if (b.length >= max) { buckets.set(key, b); throw new HttpError(429, 'محاولات كتير. استنى شوية وجرب تاني.'); }
+  b.push(now); buckets.set(key, b);
+}
+setInterval(() => { const n = clock(); for (const [k, v] of buckets) if (!v.some(t => n - t < 3600000)) buckets.delete(k); }, 600000).unref();
+
+function readCookie(req, name) {
+  const c = req.headers.cookie || '';
+  for (const p of c.split(';')) { const [k, ...v] = p.trim().split('='); if (k === name) return decodeURIComponent(v.join('=')); }
+  return null;
+}
+
+export async function createApp(db) {
+  const app = express();
+  app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+  app.use((req, res, next) => {
+    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'same-origin');
+    next();
+  });
+  app.use(express.json({ limit: '5mb' }));
+  app.use('/api', (req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.method !== 'GET' && !req.is('application/json')) return res.status(415).json({ error: 'نوع الطلب غلط.' });
+    next();
+  });
+
+  const wrap = fn => (req, res, next) => fn(req, res).catch(next);
+
+  async function authUser(req) {
+    const tok = readCookie(req, 'sid');
+    if (!tok) return null;
+    const [r] = await db.query('SELECT user_id FROM auth_tokens WHERE token_hash = $1 AND expires_at > $2', [hashToken(tok), clock()]);
+    return r ? r.user_id : null;
+  }
+  function setSession(req, res, token, maxAgeMs) {
+    const secure = PROD || req.secure;
+    res.setHeader('Set-Cookie', `sid=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.floor(maxAgeMs / 1000)}${secure ? '; Secure' : ''}`);
+  }
+  async function startSession(req, res, userId) {
+    const token = crypto.randomBytes(32).toString('base64url');
+    const ttl = 60 * 24 * 3600000;
+    await db.query('INSERT INTO auth_tokens (token_hash, user_id, created_at, expires_at) VALUES ($1,$2,$3,$4)', [hashToken(token), userId, clock(), clock() + ttl]);
+    await db.query('DELETE FROM auth_tokens WHERE expires_at < $1', [clock()]);
+    setSession(req, res, token, ttl);
+  }
+
+  const cleanName = s => String(s ?? '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 30);
+  const cleanSubject = s => String(s ?? '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 60);
+
+  app.post('/api/register', wrap(async (req, res) => {
+    limit(`reg:${req.ip}`, Number(process.env.REGISTER_LIMIT_PER_HOUR || 10), 3600000);
+    const username = String(req.body.username || '').trim().toLowerCase();
+    const password = String(req.body.password || '');
+    const displayName = cleanName(req.body.displayName) || username;
+    if (!/^[a-z0-9_]{3,20}$/.test(username)) throw bad('اسم المستخدم حروف إنجليزي صغيرة وأرقام و _ بس، من ٣ لـ٢٠ حرف.');
+    if (password.length < 8 || password.length > 200) throw bad('الباسورد لازم ٨ حروف على الأقل.');
+    const tz = validTz(req.body.tz) ? req.body.tz : DEFAULT_TZ;
+    const now = clock();
+    let id;
+    const recoveryCode = newRecoveryCode();
+    try {
+      id = await db.tx(async q => {
+        const [u] = await q('INSERT INTO users (username, display_name, pw_hash, tz, created_at, recovery_hash) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id', [username, displayName, hashPw(password), tz, now, hashPw(normRecovery(recoveryCode))]);
+        await q('INSERT INTO user_state (user_id, data) VALUES ($1,$2)', [u.id, JSON.stringify(newState(dayKey(now, tz)))]);
+        return u.id;
+      });
+    } catch (e) {
+      if (String(e.message).includes('unique') || e.code === '23505') throw new HttpError(409, 'اسم المستخدم ده واخده حد. جرب اسم تاني.');
+      throw e;
+    }
+    await startSession(req, res, id);
+    res.json({ ok: true, recoveryCode });
+  }));
+
+  // Password recovery with the one-time recovery code shown at sign-up (no email service needed).
+  app.post('/api/recover', wrap(async (req, res) => {
+    const username = String(req.body.username || '').trim().toLowerCase();
+    limit(`recover:${req.ip}`, 10, 3600000);
+    limit(`recover-user:${username}`, 5, 3600000);
+    const np = String(req.body.newPassword || '');
+    if (np.length < 8 || np.length > 200) throw bad('الباسورد الجديد لازم ٨ حروف على الأقل.');
+    const [u] = await db.query('SELECT id, recovery_hash FROM users WHERE username = $1', [username]);
+    const ok = u && u.recovery_hash ? checkPw(normRecovery(req.body.code), u.recovery_hash) : (checkPw('x', 'scrypt$00$00'), false);
+    if (!ok) throw new HttpError(401, 'اسم المستخدم أو كود الاسترجاع غلط.');
+    const fresh = newRecoveryCode();
+    await db.tx(async q => {
+      await q('UPDATE users SET pw_hash = $2, recovery_hash = $3 WHERE id = $1', [u.id, hashPw(np), hashPw(normRecovery(fresh))]);
+      await q('DELETE FROM auth_tokens WHERE user_id = $1', [u.id]);
+    });
+    await startSession(req, res, u.id);
+    res.json({ ok: true, recoveryCode: fresh });
+  }));
+  app.post('/api/account/recovery-code', wrap(async (req, res) => {
+    const uid = await authUser(req);
+    if (!uid) throw new HttpError(401, 'لازم تسجل دخول.');
+    limit(`rc:${uid}`, 8, 15 * 60000);
+    const [u] = await db.query('SELECT pw_hash FROM users WHERE id = $1', [uid]);
+    if (!checkPw(String(req.body.password || ''), u.pw_hash)) throw new HttpError(401, 'الباسورد غلط.');
+    const code = newRecoveryCode();
+    await db.query('UPDATE users SET recovery_hash = $2 WHERE id = $1', [uid, hashPw(normRecovery(code))]);
+    res.json({ recoveryCode: code });
+  }));
+
+  app.post('/api/login', wrap(async (req, res) => {
+    const username = String(req.body.username || '').trim().toLowerCase();
+    limit(`login:${req.ip}:${username}`, 8, 15 * 60000);
+    const [u] = await db.query('SELECT id, pw_hash FROM users WHERE username = $1', [username]);
+    const ok = u ? checkPw(String(req.body.password || ''), u.pw_hash) : (checkPw('x', 'scrypt$00$00'), false);
+    if (!ok) throw new HttpError(401, 'اسم المستخدم أو الباسورد غلط.');
+    await startSession(req, res, u.id);
+    res.json({ ok: true });
+  }));
+
+  app.post('/api/logout', wrap(async (req, res) => {
+    const tok = readCookie(req, 'sid');
+    if (tok) await db.query('DELETE FROM auth_tokens WHERE token_hash = $1', [hashToken(tok)]);
+    setSession(req, res, '', 0);
+    res.json({ ok: true });
+  }));
+
+  app.get('/api/catalog', (req, res) => { res.setHeader('Cache-Control', 'public, max-age=300'); res.json(catalog); });
+
+  // Run fn inside a transaction holding a per-user lock; returns the fresh view.
+  const mutate = fn => wrap(async (req, res) => {
+    const uid = await authUser(req);
+    if (!uid) throw new HttpError(401, 'لازم تسجل دخول.');
+    const out = await db.tx(async q => {
+      await q('SELECT pg_advisory_xact_lock($1)', [uid]);
+      const ctx = await loadUser(q, uid, clock());
+      const extra = await fn(ctx, req.body || {}, req);
+      await saveState(ctx);
+      const fresh = await loadUser(q, uid, ctx.now);
+      return { view: await buildView(fresh, { mine: true }), ...(extra || {}) };
+    });
+    res.json(out);
+  });
+
+  app.get('/api/health', wrap(async (req, res) => { await db.query('select 1'); res.json({ ok: true }); }));
+  app.get('/api/me', wrap(async (req, res) => {
+    const uid = await authUser(req);
+    if (!uid) return res.status(401).json({ error: 'مش مسجل دخول.' });
+    const view = await db.tx(async q => {
+      await q('SELECT pg_advisory_xact_lock($1)', [uid]);
+      return buildView(await loadUser(q, uid, clock()), { mine: true });
+    });
+    res.json({ view });
+  }));
+
+  // ----- study timer -----
+  app.post('/api/timer/start', mutate(async (ctx, b) => {
+    if (ctx.state.run) throw bad('العداد شغال أصلا.');
+    ctx.state.run = ctx.now;
+    ctx.state.subject = cleanSubject(b.subject);
+  }));
+  app.post('/api/timer/stop', mutate(async ctx => {
+    if (!ctx.state.run) throw bad('العداد واقف.');
+    for (const p of split(ctx.state.run, ctx.now, ctx.tz)) {
+      await ctx.q(`INSERT INTO study_sessions (user_id, day, start_ms, end_ms, subject, manual) VALUES ($1,$2,$3,$4,$5,FALSE)`, [ctx.id, p.day, p.start, p.end, ctx.state.subject || '']);
+    }
+    ctx.state.run = null;
+  }));
+
+  // ----- manual sessions -----
+  const parseMins = b => {
+    const mins = Math.floor(Number(b.hours || 0)) * 60 + Math.floor(Number(b.minutes || 0));
+    if (!Number.isFinite(mins) || mins < 1 || mins > 24 * 60) throw bad('اكتب مدة صح (من دقيقة لـ ٢٤ ساعة).');
+    return mins;
+  };
+  app.post('/api/manual', mutate(async (ctx, b) => {
+    const mins = parseMins(b);
+    const off = Math.floor(Number(b.dayOffset || 0));
+    if (!(off >= 0 && off <= 6)) throw bad('اليوم لازم يكون من النهارده لحد ٦ أيام فاتت.');
+    const key = keyAdd(ctx.today, -off);
+    const noon = noonOf(key, ctx.tz);
+    await ctx.q(`INSERT INTO study_sessions (user_id, day, start_ms, end_ms, subject, manual) VALUES ($1,$2,$3,$4,$5,TRUE)`, [ctx.id, key, noon, noon + mins * 60000, cleanSubject(b.subject)]);
+    return { message: `اتسجلت: ${mins} دقيقة يوم ${key}.` };
+  }));
+  async function manualRow(ctx, id) {
+    const [r] = await ctx.q(`SELECT id, day, start_ms, end_ms FROM study_sessions WHERE id = $1 AND user_id = $2 AND manual AND deleted_at IS NULL`, [Number(id), ctx.id]);
+    if (!r) throw new HttpError(404, 'الجلسة دي مش موجودة.');
+    return r;
+  }
+  app.post('/api/manual/:id/edit', mutate(async (ctx, b, req) => {
+    const r = await manualRow(ctx, req.params.id);
+    const mins = parseMins(b);
+    const after = new Map([...ctx.days].map(([k, v]) => [k, { ms: v.ms }]));
+    after.get(r.day).ms += mins * 60000 - (r.end_ms - r.start_ms);
+    if (earnedOf(after) < totalSpent(ctx.state)) throw bad(BLOCK);
+    await ctx.q(`UPDATE study_sessions SET end_ms = start_ms + $2, subject = $3 WHERE id = $1`, [r.id, mins * 60000, cleanSubject(b.subject)]);
+    return { message: `اتعدلت: ${mins} دقيقة يوم ${r.day}.` };
+  }));
+  // "Delete" keeps the row (deleted_at) so the study record is never lost.
+  app.post('/api/manual/:id/delete', mutate(async (ctx, b, req) => {
+    const r = await manualRow(ctx, req.params.id);
+    const after = new Map([...ctx.days].map(([k, v]) => [k, { ms: v.ms }]));
+    after.get(r.day).ms -= r.end_ms - r.start_ms;
+    if (earnedOf(after) < totalSpent(ctx.state)) throw bad(BLOCK);
+    await ctx.q(`UPDATE study_sessions SET deleted_at = $2 WHERE id = $1`, [r.id, ctx.now]);
+    return { message: 'اتمسحت الجلسة.' };
+  }));
+
+  // ----- shop, food, look, targets -----
+  const balanceOf = ctx => Math.max(0, earnedOf(ctx.days) - totalSpent(ctx.state));
+  app.post('/api/buy', mutate(async (ctx, b) => {
+    const it = itemById(b.id) || clothById(b.id);
+    if (!it) throw bad('الحاجة دي مش موجودة.');
+    if (ctx.state.shop.owned.includes(it.id)) throw bad('اشتريتها قبل كده.');
+    if (balanceOf(ctx) < it.price) throw bad('رصيدك مش كفاية.');
+    ctx.state.shop.owned.push(it.id);
+    ctx.state.shop.spent += it.price;
+    ctx.state.shop.paid[it.id] = it.price;
+  }));
+  app.post('/api/equip', mutate(async (ctx, b) => {
+    const c = clothById(b.id);
+    if (!c || !ctx.state.shop.owned.includes(c.id)) throw bad('لازم تشتريها الأول.');
+    if (ctx.state.equip[c.slot] === c.id) delete ctx.state.equip[c.slot]; else ctx.state.equip[c.slot] = c.id;
+  }));
+  app.post('/api/feed', mutate(async (ctx, b) => {
+    const f = foodById(b.id);
+    if (!f) throw bad('الأكلة دي مش موجودة.');
+    const pet = ctx.state.pet;
+    const today = pet.meals.filter(m => m[0] === ctx.today).reduce((a, m) => a + m[2], 0);
+    if (today >= FOOD_TARGET) throw bad('الشخصية شبعانة النهارده.');
+    if (balanceOf(ctx) < f.price) throw bad('رصيدك مش كفاية.');
+    pet.meals.push([ctx.today, f.id, f.price]);
+    pet.foodSpent += f.price;
+    if (today + f.price >= FOOD_TARGET) { pet.health = 100; pet.strikes = 0; }
+  }));
+  app.post('/api/look', mutate(async (ctx, b) => {
+    const l = { ...ctx.state.look };
+    for (const k of ['skin', 'hairStyle', 'hairColor', 'beard', 'build']) {
+      if (b.look?.[k] !== undefined) { if (!lookOptions[k].some(o => o.value === b.look[k])) throw bad('اختيار غلط.'); l[k] = b.look[k]; }
+    }
+    if (b.look?.glasses !== undefined) l.glasses = !!b.look.glasses;
+    ctx.state.look = l;
+  }));
+  app.post('/api/targets', mutate(async (ctx, b) => {
+    if (b.target !== undefined) { const t = Number(b.target); if (!(t >= 0.5 && t <= 16 && (t * 2) % 1 === 0)) throw bad('هدف اليوم من نص ساعة لـ١٦ ساعة.'); ctx.state.target = t; }
+    if (b.wtarget !== undefined) { const t = Number(b.wtarget); if (!(Number.isInteger(t) && t >= 1 && t <= 100)) throw bad('هدف الأسبوع من ساعة لـ١٠٠ ساعة.'); ctx.state.wtarget = t; }
+  }));
+
+  // ----- account -----
+  app.post('/api/account', mutate(async (ctx, b) => {
+    const name = cleanName(b.displayName);
+    if (!name) throw bad('اكتب اسم.');
+    await ctx.q('UPDATE users SET display_name = $2 WHERE id = $1', [ctx.id, name]);
+    return { message: 'اتغير الاسم.' };
+  }));
+  app.post('/api/account/password', wrap(async (req, res) => {
+    const uid = await authUser(req);
+    if (!uid) throw new HttpError(401, 'لازم تسجل دخول.');
+    limit(`pw:${uid}`, 8, 15 * 60000);
+    const [u] = await db.query('SELECT pw_hash FROM users WHERE id = $1', [uid]);
+    if (!checkPw(String(req.body.oldPassword || ''), u.pw_hash)) throw new HttpError(401, 'الباسورد القديم غلط.');
+    const np = String(req.body.newPassword || '');
+    if (np.length < 8 || np.length > 200) throw bad('الباسورد الجديد لازم ٨ حروف على الأقل.');
+    const keep = hashToken(readCookie(req, 'sid') || '');
+    await db.tx(async q => {
+      await q('UPDATE users SET pw_hash = $2 WHERE id = $1', [uid, hashPw(np)]);
+      await q('DELETE FROM auth_tokens WHERE user_id = $1 AND token_hash <> $2', [uid, keep]);
+    });
+    res.json({ ok: true });
+  }));
+
+  // ----- backup / import (same format as the old single page) -----
+  async function exportData(ctx) {
+    const rows = await ctx.q(`SELECT day, start_ms, end_ms, subject, manual FROM study_sessions WHERE user_id = $1 AND deleted_at IS NULL ORDER BY start_ms`, [ctx.id]);
+    const sessions = {}, log = {};
+    for (const r of rows) {
+      (sessions[r.day] ||= []).push([r.start_ms, r.end_ms, r.subject, r.manual ? true : undefined]);
+      log[r.day] = (log[r.day] || 0) + (r.end_ms - r.start_ms) / 1000;
+    }
+    const s = ctx.state;
+    return { app: 'study-timer-backup', v: 1, savedAt: new Date().toISOString(), log, sessions, shop: s.shop, pet: s.pet, equip: s.equip, look: s.look, target: s.target, wtarget: s.wtarget, subject: s.subject };
+  }
+  app.get('/api/export', wrap(async (req, res) => {
+    const uid = await authUser(req);
+    if (!uid) throw new HttpError(401, 'لازم تسجل دخول.');
+    const data = await db.tx(async q => { await q('SELECT pg_advisory_xact_lock($1)', [uid]); return exportData(await loadUser(q, uid, clock())); });
+    res.setHeader('Content-Disposition', 'attachment; filename="study-backup.json"');
+    res.json(data);
+  }));
+  const isObj = x => !!x && typeof x === 'object' && !Array.isArray(x);
+  const okNum = x => typeof x === 'number' && Number.isFinite(x) && x >= 0;
+  app.post('/api/import', mutate(async (ctx, b) => {
+    const d = b.backup;
+    const ok = isObj(d) && d.app === 'study-timer-backup' && d.v === 1 && isObj(d.log) && Object.values(d.log).every(okNum) && isObj(d.sessions)
+      && Object.entries(d.sessions).every(([k, l]) => /^\d{4}-\d{2}-\d{2}$/.test(k) && Array.isArray(l) && l.every(x => Array.isArray(x) && okNum(x[0]) && okNum(x[1]) && x[1] >= x[0]))
+      && isObj(d.shop) && Array.isArray(d.shop.owned) && okNum(d.shop.spent) && isObj(d.equip) && isObj(d.look) && okNum(d.target) && okNum(d.wtarget);
+    if (!ok) throw bad('النص ده مش نسخة احتياطية صح أو ناقصه حتة.');
+    // Keep a copy of everything that is about to be replaced. Nothing is ever lost.
+    await ctx.q('INSERT INTO backups (user_id, created_at, reason, data) VALUES ($1,$2,$3,$4)', [ctx.id, ctx.now, 'before-import', JSON.stringify(await exportData(ctx))]);
+    await ctx.q('UPDATE study_sessions SET deleted_at = $2 WHERE user_id = $1 AND deleted_at IS NULL', [ctx.id, ctx.now]);
+    const ins = (day, s, e, subj, manual) => ctx.q(`INSERT INTO study_sessions (user_id, day, start_ms, end_ms, subject, manual) VALUES ($1,$2,$3,$4,$5,$6)`, [ctx.id, day, Math.round(s), Math.round(e), cleanSubject(subj), !!manual]);
+    for (const [day, list] of Object.entries(d.sessions)) {
+      let sum = 0;
+      for (const x of list) { await ins(day, x[0], x[1], x[2], x[3]); sum += x[1] - x[0]; }
+      const extra = (d.log[day] || 0) * 1000 - sum;
+      if (extra >= 1000) { const n = noonOf(day, ctx.tz); await ins(day, n, n + extra, '', true); }
+    }
+    for (const [day, secs] of Object.entries(d.log)) {
+      if (!d.sessions[day] && /^\d{4}-\d{2}-\d{2}$/.test(day) && secs >= 1) { const n = noonOf(day, ctx.tz); await ins(day, n, n + secs * 1000, '', true); }
+    }
+    const owned = d.shop.owned.filter(id => itemById(id) || clothById(id));
+    const paid = {};
+    if (isObj(d.shop.paid)) for (const id of owned) if (okNum(d.shop.paid[id])) paid[id] = d.shop.paid[id];
+    const s = ctx.state;
+    s.shop = { owned, spent: d.shop.spent, paid };
+    const p = isObj(d.pet) && Array.isArray(d.pet.meals) && okNum(d.pet.health) && okNum(d.pet.foodSpent) ? d.pet : null;
+    s.pet = p ? { ...emptyPet(), health: Math.min(100, p.health), strikes: p.strikes === 1 ? 1 : 0, foodSpent: p.foodSpent, forfeited: okNum(p.forfeited) ? p.forfeited : 0, meals: p.meals.filter(m => Array.isArray(m) && foodById(m[1]) && okNum(m[2])).map(m => [String(m[0]), m[1], m[2]]), resets: okNum(p.resets) ? p.resets : 0, lastReset: String(p.lastReset || '') } : emptyPet();
+    s.pet.checked = keyAdd(ctx.today, -1);
+    s.equip = Object.fromEntries(Object.entries(d.equip).filter(([slot, id]) => owned.includes(id) && clothById(id)?.slot === slot));
+    const look = { ...defaultLook };
+    for (const k of ['skin', 'hairStyle', 'hairColor', 'beard', 'build']) if (lookOptions[k].some(o => o.value === d.look[k])) look[k] = d.look[k];
+    look.glasses = !!d.look.glasses;
+    s.look = look;
+    s.target = Math.min(16, Math.max(0.5, Math.round(d.target * 2) / 2)); s.wtarget = Math.min(100, Math.max(1, Math.round(d.wtarget)));
+    s.run = null;
+    return { message: 'اترجعت البيانات من النسخة الاحتياطية.' };
+  }));
+
+  // ----- public people and profiles (open to anyone, no login needed) -----
+  app.get('/api/people', wrap(async (req, res) => {
+    const qs = String(req.query.q || '').trim().toLowerCase().slice(0, 40).replace(/[%_]/g, '');
+    const now = clock();
+    const ws = weekStartKey(dayKey(now, DEFAULT_TZ));
+    const rows = await db.query(`
+      SELECT u.id, u.username, u.display_name, s.data,
+        COALESCE(t.total, 0)::bigint AS total, COALESCE(t.week, 0)::bigint AS week, COALESCE(t.days, 0)::bigint AS days
+      FROM users u
+      JOIN user_state s ON s.user_id = u.id
+      LEFT JOIN (SELECT user_id, SUM(end_ms - start_ms) AS total, SUM(CASE WHEN day >= $1 THEN end_ms - start_ms ELSE 0 END) AS week, COUNT(DISTINCT day) AS days
+                 FROM study_sessions WHERE deleted_at IS NULL GROUP BY user_id) t ON t.user_id = u.id
+      WHERE ($2 = '' OR lower(u.username) LIKE '%' || $2 || '%' OR lower(u.display_name) LIKE '%' || $2 || '%')
+      ORDER BY week DESC, total DESC, u.id ASC LIMIT 100`, [ws, qs]);
+    res.json({ weekStart: ws, people: rows.map(r => { const s = JSON.parse(r.data); return { username: r.username, displayName: r.display_name, totalMs: r.total, weekMs: r.week, studiedDays: r.days, look: s.look, equip: s.equip, running: !!s.run }; }) });
+  }));
+  app.get('/api/profile/:username', wrap(async (req, res) => {
+    const [u] = await db.query('SELECT id FROM users WHERE username = $1', [String(req.params.username).toLowerCase()]);
+    if (!u) throw new HttpError(404, 'مفيش حد بالاسم ده.');
+    const viewer = await authUser(req);
+    const view = await db.tx(async q => { await q('SELECT pg_advisory_xact_lock($1)', [u.id]); return buildView(await loadUser(q, u.id, clock()), { mine: false }); });
+    view.isMe = viewer === u.id;
+    res.json({ view });
+  }));
+
+
+  // ----- study groups -----
+  const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const newCode = () => Array.from(crypto.randomBytes(8), b => CODE_ALPHABET[b % CODE_ALPHABET.length]).join('');
+  const cleanText = (s, n) => String(s ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim().slice(0, n);
+  const needUser = async req => { const uid = await authUser(req); if (!uid) throw new HttpError(401, 'لازم تسجل دخول.'); return uid; };
+  async function membership(q, gid, uid) {
+    const id = Number(gid);
+    if (!Number.isInteger(id)) throw new HttpError(404, 'الجروب ده مش موجود.');
+    const [g] = await q('SELECT g.id, g.name, g.description, g.code, g.owner_id, g.created_at FROM groups g JOIN group_members m ON m.group_id = g.id WHERE g.id = $1 AND m.user_id = $2', [id, uid]);
+    if (!g) throw new HttpError(404, 'الجروب ده مش موجود أو انت مش عضو فيه.');
+    return g;
+  }
+  // Live status and study hours for every member (read only, no side effects).
+  async function memberStatus(q, gid) {
+    const now = clock();
+    const rows = await q('SELECT u.id, u.username, u.display_name, u.tz, s.data FROM group_members m JOIN users u ON u.id = m.user_id JOIN user_state s ON s.user_id = u.id WHERE m.group_id = $1 ORDER BY m.joined_at', [gid]);
+    const ids = rows.map(r => r.id);
+    const lows = rows.map(r => weekStartKey(dayKey(now, validTz(r.tz) ? r.tz : DEFAULT_TZ))).sort();
+    const sums = await q('SELECT user_id, day, SUM(end_ms - start_ms)::bigint AS ms FROM study_sessions WHERE user_id = ANY($1) AND day >= $2 AND deleted_at IS NULL GROUP BY user_id, day', [ids, lows[0] || '0000']);
+    return rows.map(r => {
+      const tz = validTz(r.tz) ? r.tz : DEFAULT_TZ;
+      const st = JSON.parse(r.data);
+      const today = dayKey(now, tz), ws = weekStartKey(today);
+      const mine = new Map(sums.filter(x => x.user_id === r.id).map(x => [x.day, x.ms]));
+      if (st.run) for (const p of split(st.run, now, tz)) mine.set(p.day, (mine.get(p.day) || 0) + p.end - p.start);
+      let week = 0; for (const [k, ms] of mine) if (k >= ws) week += ms;
+      return { userId: r.id, username: r.username, displayName: r.display_name, studying: !!st.run, subject: st.run ? st.subject : '', since: st.run || null, todayMs: mine.get(today) || 0, weekMs: week, look: st.look, equip: st.equip };
+    });
+  }
+  const msgOut = (r, uid, ownerId) => ({ id: r.id, userId: r.user_id, username: r.username, displayName: r.display_name, at: r.created_at, deleted: !!r.deleted_at, body: r.deleted_at ? '' : r.body, mine: r.user_id === uid });
+  const MSG_SQL = 'SELECT m.id, m.user_id, m.body, m.created_at, m.deleted_at, u.username, u.display_name FROM group_messages m JOIN users u ON u.id = m.user_id';
+
+  app.get('/api/groups', wrap(async (req, res) => {
+    const uid = await needUser(req);
+    const rows = await db.query('SELECT g.id, g.name, g.description, g.owner_id, (SELECT COUNT(*) FROM group_members x WHERE x.group_id = g.id)::int AS members FROM groups g JOIN group_members m ON m.group_id = g.id WHERE m.user_id = $1 ORDER BY g.created_at DESC', [uid]);
+    const out = [];
+    for (const g of rows) { const st = await memberStatus(db.query, g.id); out.push({ id: g.id, name: g.name, description: g.description, members: g.members, studyingNow: st.filter(s => s.studying).length, mine: g.owner_id === uid }); }
+    res.json({ groups: out });
+  }));
+  app.post('/api/groups', wrap(async (req, res) => {
+    const uid = await needUser(req);
+    limit(`mkgroup:${uid}`, 10, 3600000);
+    const name = cleanName(req.body.name);
+    if (name.length < 2) throw bad('اكتب اسم للجروب.');
+    const description = cleanText(req.body.description, 200);
+    const gid = await db.tx(async q => {
+      const [{ n }] = await q('SELECT COUNT(*)::int AS n FROM groups WHERE owner_id = $1', [uid]);
+      if (n >= 10) throw bad('وصلت أقصى عدد جروبات تعملها (١٠).');
+      for (let i = 0; i < 5; i++) {
+        try {
+          const [g] = await q('INSERT INTO groups (name, description, code, owner_id, created_at) VALUES ($1,$2,$3,$4,$5) RETURNING id', [name, description, newCode(), uid, clock()]);
+          await q('INSERT INTO group_members (group_id, user_id, joined_at) VALUES ($1,$2,$3)', [g.id, uid, clock()]);
+          return g.id;
+        } catch (e) { if (!(e.code === '23505' || String(e.message).includes('unique'))) throw e; }
+      }
+      throw new Error('code collision');
+    });
+    res.json({ id: gid });
+  }));
+  app.get('/api/groups/preview/:code', wrap(async (req, res) => {
+    const uid = await needUser(req);
+    limit(`preview:${uid}`, 60, 600000);
+    const [g] = await db.query('SELECT g.id, g.name, g.description, (SELECT COUNT(*) FROM group_members x WHERE x.group_id = g.id)::int AS members FROM groups g WHERE g.code = $1', [String(req.params.code).toUpperCase()]);
+    if (!g) throw new HttpError(404, 'كود الجروب غلط.');
+    const [m] = await db.query('SELECT 1 AS x FROM group_members WHERE group_id = $1 AND user_id = $2', [g.id, uid]);
+    res.json({ name: g.name, description: g.description, members: g.members, already: !!m, id: g.id });
+  }));
+  app.post('/api/groups/join', wrap(async (req, res) => {
+    const uid = await needUser(req);
+    limit(`join:${uid}`, 20, 600000);
+    const code = String(req.body.code || '').trim().toUpperCase();
+    const id = await db.tx(async q => {
+      const [g] = await q('SELECT id FROM groups WHERE code = $1', [code]);
+      if (!g) throw new HttpError(404, 'كود الجروب غلط.');
+      await q('SELECT pg_advisory_xact_lock($1)', [-g.id]);
+      const [have] = await q('SELECT 1 AS x FROM group_members WHERE group_id = $1 AND user_id = $2', [g.id, uid]);
+      if (have) return g.id;
+      const [{ n }] = await q('SELECT COUNT(*)::int AS n FROM group_members WHERE group_id = $1', [g.id]);
+      if (n >= 50) throw bad('الجروب ده اتملى (٥٠ عضو).');
+      const [{ mine }] = await q('SELECT COUNT(*)::int AS mine FROM group_members WHERE user_id = $1', [uid]);
+      if (mine >= 20) throw bad('انت في ٢٠ جروب، ده أقصى عدد.');
+      await q('INSERT INTO group_members (group_id, user_id, joined_at) VALUES ($1,$2,$3)', [g.id, uid, clock()]);
+      return g.id;
+    });
+    res.json({ id });
+  }));
+  app.get('/api/groups/:id', wrap(async (req, res) => {
+    const uid = await needUser(req);
+    const g = await membership(db.query, req.params.id, uid);
+    const members = await memberStatus(db.query, g.id);
+    res.json({ group: { id: g.id, name: g.name, description: g.description, code: g.code, isOwner: g.owner_id === uid, ownerId: g.owner_id, createdAt: g.created_at }, members, now: clock(), me: uid });
+  }));
+  app.get('/api/groups/:id/messages', wrap(async (req, res) => {
+    const uid = await needUser(req);
+    const g = await membership(db.query, req.params.id, uid);
+    const after = Number(req.query.after || 0), before = Number(req.query.before || 0);
+    const lim = Math.min(100, Math.max(1, Number(req.query.limit || 50)));
+    let rows;
+    if (after > 0) rows = await db.query(`${MSG_SQL} WHERE m.group_id = $1 AND m.id > $2 ORDER BY m.id ASC LIMIT $3`, [g.id, after, lim]);
+    else rows = (await db.query(`${MSG_SQL} WHERE m.group_id = $1 AND ($2 = 0 OR m.id < $2) ORDER BY m.id DESC LIMIT $3`, [g.id, before, lim + 1])).reverse();
+    let more = false;
+    if (!(after > 0) && rows.length > lim) { rows = rows.slice(1); more = true; }
+    res.json({ messages: rows.map(r => msgOut(r, uid)), hasMore: more });
+  }));
+  app.post('/api/groups/:id/messages', wrap(async (req, res) => {
+    const uid = await needUser(req);
+    limit(`msg:${uid}`, 30, 60000);
+    const g = await membership(db.query, req.params.id, uid);
+    const body = cleanText(req.body.body, 1000);
+    if (!body) throw bad('اكتب رسالة.');
+    const [m] = await db.query('INSERT INTO group_messages (group_id, user_id, body, created_at) VALUES ($1,$2,$3,$4) RETURNING id', [g.id, uid, body, clock()]);
+    const [r] = await db.query(`${MSG_SQL} WHERE m.id = $1`, [m.id]);
+    res.json({ message: msgOut(r, uid) });
+  }));
+  // Messages are never erased: deleting hides the text but keeps the row.
+  app.post('/api/groups/:id/messages/:mid/delete', wrap(async (req, res) => {
+    const uid = await needUser(req);
+    const g = await membership(db.query, req.params.id, uid);
+    const [m] = await db.query('SELECT id, user_id FROM group_messages WHERE id = $1 AND group_id = $2', [Number(req.params.mid), g.id]);
+    if (!m) throw new HttpError(404, 'الرسالة مش موجودة.');
+    if (m.user_id !== uid && g.owner_id !== uid) throw new HttpError(403, 'مينفعش تمسح رسالة حد.');
+    await db.query('UPDATE group_messages SET deleted_at = $2 WHERE id = $1 AND deleted_at IS NULL', [m.id, clock()]);
+    res.json({ ok: true });
+  }));
+  app.post('/api/groups/:id/leave', wrap(async (req, res) => {
+    const uid = await needUser(req);
+    await db.tx(async q => {
+      const g = await membership(q, req.params.id, uid);
+      await q('SELECT pg_advisory_xact_lock($1)', [-g.id]);
+      await q('DELETE FROM group_members WHERE group_id = $1 AND user_id = $2', [g.id, uid]);
+      if (g.owner_id === uid) {
+        const [next] = await q('SELECT user_id FROM group_members WHERE group_id = $1 ORDER BY joined_at LIMIT 1', [g.id]);
+        if (next) await q('UPDATE groups SET owner_id = $2 WHERE id = $1', [g.id, next.user_id]);
+      }
+    });
+    res.json({ ok: true });
+  }));
+  app.post('/api/groups/:id/kick', wrap(async (req, res) => {
+    const uid = await needUser(req);
+    const g = await membership(db.query, req.params.id, uid);
+    if (g.owner_id !== uid) throw new HttpError(403, 'صاحب الجروب بس يقدر يشيل حد.');
+    const target = Number(req.body.userId);
+    if (target === uid) throw bad('استخدم «اخرج من الجروب».');
+    await db.query('DELETE FROM group_members WHERE group_id = $1 AND user_id = $2', [g.id, target]);
+    res.json({ ok: true });
+  }));
+  app.post('/api/groups/:id/code', wrap(async (req, res) => {
+    const uid = await needUser(req);
+    const g = await membership(db.query, req.params.id, uid);
+    if (g.owner_id !== uid) throw new HttpError(403, 'صاحب الجروب بس يغير الكود.');
+    const code = newCode();
+    await db.query('UPDATE groups SET code = $2 WHERE id = $1', [g.id, code]);
+    res.json({ code });
+  }));
+
+  // ----- static -----
+  app.use(express.static(path.join(__dirname, 'public'), { maxAge: PROD ? '5m' : 0, index: false }));
+  app.get(['/', '/character', '/log', '/people', '/account', '/groups', '/g/:id', '/join/:code', '/u/:name'], (req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.sendFile(path.join(__dirname, 'public', 'index.html')); });
+  app.use('/api', (req, res) => res.status(404).json({ error: 'مش موجود.' }));
+  app.use((err, req, res, next) => {
+    if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
+    if (err.type === 'entity.too.large') return res.status(413).json({ error: 'الملف كبير أوي.' });
+    if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'طلب غلط.' });
+    console.error(err);
+    res.status(500).json({ error: 'حصلت مشكلة عندنا. جرب تاني.' });
+  });
+  return app;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const db = await openDb();
+  const app = await createApp(db);
+  app.listen(PORT, () => console.log(`study app on :${PORT} (db: ${db.kind})`));
+}
