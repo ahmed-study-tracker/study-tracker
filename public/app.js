@@ -292,14 +292,19 @@ function photoTag(src, w, h) {
   const dims = w && h ? ` width="${w}" height="${h}"` : '';
   return `<img class="pmsgimg" src="${src}" alt="صورة" data-photo="${src}" loading="lazy" decoding="async"${dims}>`;
 }
+function voiceTag(src, ms) {
+  const d = ms ? ` · ${ar(Math.max(1, Math.round(ms / 1000)))} ث` : '';
+  return `<audio class="voice" controls preload="none" src="${src}" aria-label="تسجيل صوتي${d}"></audio>`;
+}
 function chatHtml(G) {
   if (!G.msgs.length) return '<p class="note">لسه مفيش رسايل. ابدأ الكلام.</p>';
   const gid = G.info && G.info.group ? G.info.group.id : G.id;
   return (G.hasMore ? '<div class="actions"><button class="small" data-action="older">رسايل أقدم</button></div>' : '') + G.msgs.map(m => {
     const inner = m.deleted ? 'الرسالة دي اتمسحت'
       : (m.photo ? photoTag(`/api/groups/${gid}/messages/${m.id}/photo`, m.w, m.h) + (m.body ? `<div class="pcap">${esc(m.body)}</div>` : '')
-        : esc(m.body));
-    return `<div class="msg${m.mine ? ' mine' : ''}${m.photo && !m.deleted ? ' hasphoto' : ''}"><div class="meta">${m.photoV ? `<img class="pimg tiny" src="/api/photo/${encodeURIComponent(m.username)}?v=${m.photoV}" alt="" width="22" height="22">` : ''}<a href="/u/${encodeURIComponent(m.username)}" data-link>${esc(m.displayName)}</a> · ${esc(tfmt(m.at))}${m.deleted ? '' : (m.mine || G.info.group.isOwner) ? ` <button class="ghost small" data-action="delmsg" data-id="${m.id}">امسح</button>` : ''}</div><div class="body${m.deleted ? ' gone' : ''}${m.photo && !m.deleted ? ' photobody' : ''}">${inner}</div></div>`;
+        : m.audio ? voiceTag(`/api/groups/${gid}/messages/${m.id}/audio`, m.ms)
+          : esc(m.body));
+    return `<div class="msg${m.mine ? ' mine' : ''}${m.photo && !m.deleted ? ' hasphoto' : ''}${m.audio && !m.deleted ? ' hasvoice' : ''}"><div class="meta">${m.photoV ? `<img class="pimg tiny" src="/api/photo/${encodeURIComponent(m.username)}?v=${m.photoV}" alt="" width="22" height="22">` : ''}<a href="/u/${encodeURIComponent(m.username)}" data-link>${esc(m.displayName)}</a> · ${esc(tfmt(m.at))}${m.deleted ? '' : (m.mine || G.info.group.isOwner) ? ` <button class="ghost small" data-action="delmsg" data-id="${m.id}">امسح</button>` : ''}</div><div class="body${m.deleted ? ' gone' : ''}${m.photo && !m.deleted ? ' photobody' : ''}${m.audio && !m.deleted ? ' voicebody' : ''}">${inner}</div></div>`;
   }).join('');
 }
 function groupsPage() {
@@ -332,6 +337,9 @@ function groupPage() {
     <div class="actions"><button data-action="leave">اخرج من الجروب</button></div></details></section>`;
 }
 const camIcon = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8.5h3l1.5-2.5h7L17 8.5h3v10.5H4z"/><circle cx="12" cy="13.4" r="3.3"/></svg>';
+const micIcon = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg>';
+const stopIcon = '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="3"/></svg>';
+const micBtn = kind => `<button type="button" class="photobtn micbtn" data-action="rec" data-kind="${kind}" aria-label="سجل صوت" title="سجل صوت">${micIcon}</button>`;
 function groupChatPage() {
   const G = S.ui.group;
   if (!G || (!G.info && !G.error)) return '<div class="chatfull"><p class="loading">جاري التحميل…</p></div>';
@@ -339,7 +347,7 @@ function groupChatPage() {
   const g = G.info.group;
   return `<div class="chatfull" data-g="${g.id}"><div class="chead"><a class="iconbtn" href="/g/${g.id}" data-link aria-label="رجوع للجروب">→</a><a class="gname" href="/g/${g.id}" data-link><h2>${esc(g.name)}</h2><p class="note">${ar(G.info.members.length)} عضو · دوس للتفاصيل</p></a></div>
     <div id="chatlist" class="chatlist full" role="log" aria-live="polite">${chatHtml(G)}</div>
-    <form data-form="chat" class="chatform full"><input type="text" name="body" maxlength="1000" autocomplete="off" placeholder="اكتب رسالة" aria-label="اكتب رسالة"><label class="photobtn" title="ابعت صورة" aria-label="ابعت صورة">${camIcon}<input type="file" accept="image/*" data-msgphoto="group" hidden></label><button class="primary" type="submit">ابعت</button></form></div>`;
+    <form data-form="chat" class="chatform full"><input type="text" name="body" maxlength="1000" autocomplete="off" placeholder="اكتب رسالة" aria-label="اكتب رسالة"><label class="photobtn" title="ابعت صورة" aria-label="ابعت صورة">${camIcon}<input type="file" accept="image/*" data-msgphoto="group" hidden></label>${micBtn('group')}<button class="primary" type="submit">ابعت</button></form></div>`;
 }
 async function loadGroup(id, keepMsgs) {
   const U = S.ui;
@@ -588,6 +596,8 @@ document.addEventListener('click', async e => {
   if (!b) return;
   const a = b.dataset.action, d = b.dataset, U = S.ui, v = S.view;
   switch (a) {
+    case 'rec': startRec(d.kind); return;
+    case 'reccancel': stopRec(false); return;
     case 'authmode': U.authMode = d.v; U.err = ''; return render();
     case 'logview': U.logView = d.v; return render();
     case 'slot': U.slot = d.v; return render();
@@ -735,6 +745,82 @@ document.addEventListener('change', async e => {
   await sendChatPhoto(kind, file, e.target.closest('label') || document.body);
 });
 
+// ----- voice notes: record in the browser and send a small audio clip -----
+let rec = null;
+function paintRec(kind, on) {
+  document.querySelectorAll(`.micbtn[data-kind="${kind}"]`).forEach(b => {
+    b.classList.toggle('rec', on);
+    b.setAttribute('aria-label', on ? 'اقفل وابعت التسجيل' : 'سجل صوت');
+    b.innerHTML = on ? stopIcon : micIcon;
+  });
+  const form = document.querySelector(`form[data-form="${kind === 'group' ? 'chat' : 'dmsend'}"]`);
+  if (!form) return;
+  const inp = form.querySelector('input[name=body]');
+  if (inp) inp.placeholder = on ? 'بتسجل… دوس المايك عشان تبعت' : 'اكتب رسالة';
+  let x = form.querySelector('.reccancel');
+  if (on && !x) {
+    x = document.createElement('button'); x.type = 'button'; x.className = 'photobtn reccancel';
+    x.setAttribute('data-action', 'reccancel'); x.setAttribute('aria-label', 'إلغاء التسجيل'); x.textContent = '✕';
+    form.insertBefore(x, form.querySelector('.micbtn'));
+  }
+  if (!on && x) x.remove();
+}
+function finishRec() {
+  const r = rec; rec = null;
+  clearInterval(r.timer); clearTimeout(r.cap);
+  try { r.stream.getTracks().forEach(t => t.stop()); } catch {}
+  paintRec(r.kind, false);
+  if (r.cancel) return;
+  const ms = Date.now() - r.t0;
+  const blob = new Blob(r.chunks, { type: r.mr.mimeType || 'audio/webm' });
+  if (ms < 900 || blob.size < 1200) return toast('التسجيل قصير أوي، دوس واتكلم شوية.', true);
+  if (blob.size > 1700000) return toast('التسجيل طويل أوي. خليه دقيقتين بالكتير.', true);
+  const fr = new FileReader();
+  fr.onload = () => {
+    const clean = String(fr.result).replace(/^data:([^;,]+)(;[^,]*)?;base64,/, (m0, mime) => 'data:' + mime + ';base64,');
+    sendVoice(r.kind, clean, ms);
+  };
+  fr.onerror = () => toast('مقدرناش نجهز التسجيل.', true);
+  fr.readAsDataURL(blob);
+}
+function stopRec(send) { if (!rec) return; rec.cancel = !send; try { rec.mr.stop(); } catch { finishRec(); } }
+async function startRec(kind) {
+  if (rec) return stopRec(true);
+  if (!navigator.mediaDevices || !window.MediaRecorder) return toast('المتصفح ده مش بيدعم التسجيل. جرب سفاري أو كروم حديث.', true);
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+  catch (e) {
+    const no = e && (e.name === 'NotAllowedError' || e.name === 'SecurityError');
+    return toast(no ? 'المايك مش مسموح بيه. اسمح بالمايك من إعدادات المتصفح وجرب تاني.' : 'مقدرناش نشغل المايك.', true);
+  }
+  const types = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'];
+  const mime = types.find(t => window.MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || '';
+  let mr;
+  try { mr = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream); }
+  catch { stream.getTracks().forEach(t => t.stop()); return toast('مقدرناش نبدأ التسجيل.', true); }
+  rec = { kind, mr, stream, chunks: [], t0: Date.now() };
+  mr.ondataavailable = ev => { if (ev.data && ev.data.size) rec && rec.chunks.push(ev.data); };
+  mr.onstop = () => finishRec();
+  try { mr.start(); } catch { stream.getTracks().forEach(t => t.stop()); rec = null; return toast('مقدرناش نبدأ التسجيل.', true); }
+  rec.cap = setTimeout(() => stopRec(true), 120000);
+  paintRec(kind, true);
+}
+async function sendVoice(kind, audio, ms) {
+  try {
+    if (kind === 'group') {
+      const G = S.ui.group; if (!G) return;
+      const r = await api('POST', `/api/groups/${G.id}/messages`, { audio, ms });
+      G.msgs.push(r.message); drawChat(true);
+    } else {
+      const D = S.ui.dm; if (!D || !D.peer) return;
+      const r = await api('POST', `/api/dm/${encodeURIComponent(D.user)}`, { audio, ms });
+      D.msgs.push(r.message);
+      const el = document.getElementById('dmlist'); if (el) { el.innerHTML = dmHtml(D); el.scrollTop = el.scrollHeight; }
+    }
+    toast('اتبعت التسجيل.');
+  } catch (err) { toast(err.message, true); }
+}
+
 // ---------- friends and private chat ----------
 function friendBtns(u, state, full) {
   const e = esc(u);
@@ -761,8 +847,9 @@ function friendsPage() {
 function dmHtml(D) {
   if (!D.msgs.length) return '<p class="note">لسه مفيش رسايل. ابدأ الكلام.</p>';
   return (D.hasMore ? '<div class="actions"><button class="small" data-action="dmolder">رسايل أقدم</button></div>' : '') + D.msgs.map(m => {
-    const inner = m.photo ? photoTag(`/api/dm/photo/${m.id}`, m.w, m.h) + (m.body ? `<div class="pcap">${esc(m.body)}</div>` : '') : esc(m.body);
-    return `<div class="msg${m.mine ? ' mine' : ''}${m.photo ? ' hasphoto' : ''}"><div class="meta">${esc(tfmt(m.at))}</div><div class="body${m.photo ? ' photobody' : ''}">${inner}</div></div>`;
+    const inner = m.photo ? photoTag(`/api/dm/photo/${m.id}`, m.w, m.h) + (m.body ? `<div class="pcap">${esc(m.body)}</div>` : '')
+      : m.audio ? voiceTag(`/api/dm/audio/${m.id}`, m.ms) : esc(m.body);
+    return `<div class="msg${m.mine ? ' mine' : ''}${m.photo ? ' hasphoto' : ''}${m.audio ? ' hasvoice' : ''}"><div class="meta">${esc(tfmt(m.at))}</div><div class="body${m.photo ? ' photobody' : ''}${m.audio ? ' voicebody' : ''}">${inner}</div></div>`;
   }).join('');
 }
 function dmPage() {
@@ -772,7 +859,7 @@ function dmPage() {
   const p = D.peer;
   return `<div class="chatfull" data-dm="${esc(p.username)}"><div class="chead"><a class="iconbtn" href="/friends" data-link aria-label="رجوع للأصحاب">→</a><a class="gname" href="/u/${encodeURIComponent(p.username)}" data-link><h2>${esc(p.displayName)}</h2><p class="note">@${esc(p.username)} · محادثة خاصة بينكم انتم الاتنين</p></a></div>
     <div id="dmlist" class="chatlist full" role="log" aria-live="polite">${dmHtml(D)}</div>
-    <form data-form="dmsend" class="chatform full"><input type="text" name="body" maxlength="1000" autocomplete="off" placeholder="اكتب رسالة" aria-label="اكتب رسالة"><label class="photobtn" title="ابعت صورة" aria-label="ابعت صورة">${camIcon}<input type="file" accept="image/*" data-msgphoto="dm" hidden></label><button class="primary" type="submit">ابعت</button></form></div>`;
+    <form data-form="dmsend" class="chatform full"><input type="text" name="body" maxlength="1000" autocomplete="off" placeholder="اكتب رسالة" aria-label="اكتب رسالة"><label class="photobtn" title="ابعت صورة" aria-label="ابعت صورة">${camIcon}<input type="file" accept="image/*" data-msgphoto="dm" hidden></label>${micBtn('dm')}<button class="primary" type="submit">ابعت</button></form></div>`;
 }
 function drawBadge() {
   const el = document.getElementById('msgbadge'); if (!el) return;
