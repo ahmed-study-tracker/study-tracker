@@ -395,6 +395,13 @@ function render() {
   const [inner, active] = pageFor(route);
   const y = window.scrollY;
   if (inner === null) $app.innerHTML = authPage();
+  else if (route.name === 'dm') {
+    const cur = $app.querySelector('.chatfull[data-dm]');
+    if (cur && cur.dataset.dm === String(route.user) && document.getElementById('dmlist')) {
+      const h = $app.querySelector('.chead .gname h2'), pr = S.ui.dm && S.ui.dm.peer;
+      if (h && pr) h.textContent = pr.displayName;
+    } else $app.innerHTML = inner;
+  }
   else if (route.name === 'groupchat') {
     // Keep the conversation on screen across background refreshes, so photos already
     // loaded are not fetched again and the reading position does not jump.
@@ -742,9 +749,9 @@ function friendsPage() {
   const F = S.ui.fr;
   if (!F) return '<p class="loading">جاري التحميل…</p>';
   const search = peoplePage();
-  const row = (p, extra, link) => `<div class="prow"><a class="person" href="${link || '/u/' + encodeURIComponent(p.username)}" data-link>${avatarOf(p)}<div class="main"><b>${esc(p.displayName)}${p.unread ? ` <i class="badge">${ar(p.unread)}</i>` : ''}</b><span class="note">@${esc(p.username)}</span>${extra || ''}</div></a></div>`;
+  const chatBtn = u => `<a class="iconbtn" href="/m/${encodeURIComponent(u)}" data-link aria-label="افتح الشات">${chatIcon}</a>`;
   const inc = F.incoming.map(p => `<div class="prow"><a class="person" href="/u/${encodeURIComponent(p.username)}" data-link>${avatarOf(p)}<div class="main"><b>${esc(p.displayName)}</b><span class="note">@${esc(p.username)} · عايز يبقى صاحبك</span></div></a><div class="pact">${friendBtns(p.username, 'received')}</div></div>`).join('');
-  const fr = F.friends.map(p => row(p, p.last ? `<span class="note lastmsg">${p.last.mine ? 'انت: ' : ''}${esc(p.last.body)}</span>` : '<span class="note">ابدأ المحادثة</span>', '/m/' + encodeURIComponent(p.username))).join('');
+  const fr = F.friends.map(p => `<div class="prow"><a class="person" href="/m/${encodeURIComponent(p.username)}" data-link>${avatarOf(p)}<div class="main"><b>${esc(p.displayName)}${p.unread ? ` <i class="badge">${ar(p.unread)}</i>` : ''}</b><span class="note">@${esc(p.username)}</span>${p.last ? `<span class="note lastmsg">${p.last.mine ? 'انت: ' : ''}${esc(p.last.body)}</span>` : '<span class="note">ابدأ المحادثة</span>'}</div></a>${chatBtn(p.username)}</div>`).join('');
   const out = F.outgoing.map(p => `<div class="prow"><a class="person" href="/u/${encodeURIComponent(p.username)}" data-link>${avatarOf(p)}<div class="main"><b>${esc(p.displayName)}</b><span class="note">@${esc(p.username)}</span></div></a><div class="pact">${friendBtns(p.username, 'sent')}</div></div>`).join('');
   return `${search}
   ${F.incoming.length ? `<section class="card"><h2>طلبات صداقة (${ar(F.incoming.length)})</h2>${inc}</section>` : ''}
@@ -760,13 +767,12 @@ function dmHtml(D) {
 }
 function dmPage() {
   const D = S.ui.dm;
-  if (!D || (!D.peer && !D.error)) return '<p class="loading">جاري التحميل…</p>';
-  if (D.error) return `<section class="card"><h2>مش متاح</h2><p>${esc(D.error)}</p><a class="btn" href="/friends" data-link>الأصحاب</a> <a class="btn" href="/u/${encodeURIComponent(D.user)}" data-link>البروفايل</a></section>`;
+  if (!D || (!D.peer && !D.error)) return '<div class="chatfull"><p class="loading">جاري التحميل…</p></div>';
+  if (D.error) return `<div class="chatfull"><div class="chead"><a class="iconbtn" href="/friends" data-link aria-label="رجوع للأصحاب">→</a><div class="gname"><h2>مش متاح</h2><p class="note">${esc(D.error)}</p></div></div><div class="actions"><a class="btn" href="/friends" data-link>الأصحاب</a> <a class="btn" href="/u/${encodeURIComponent(D.user)}" data-link>البروفايل</a></div></div>`;
   const p = D.peer;
-  return `<section class="card"><a class="person" href="/u/${encodeURIComponent(p.username)}" data-link>${avatarOf(p)}<div class="main"><b>${esc(p.displayName)}</b><span class="note">@${esc(p.username)} · محادثة خاصة بينكم انتم الاتنين</span></div></a>
-    <div id="dmlist" class="chatlist" role="log" aria-live="polite">${dmHtml(D)}</div>
-    <form data-form="dmsend" class="chatform"><input type="text" name="body" maxlength="1000" autocomplete="off" placeholder="اكتب رسالة" aria-label="اكتب رسالة"><label class="photobtn" title="ابعت صورة" aria-label="ابعت صورة">${camIcon}<input type="file" accept="image/*" data-msgphoto="dm" hidden></label><button class="primary" type="submit">ابعت</button></form>
-    <div class="actions"><a class="btn small ghost" href="/friends" data-link>رجوع للأصحاب</a></div></section>`;
+  return `<div class="chatfull" data-dm="${esc(p.username)}"><div class="chead"><a class="iconbtn" href="/friends" data-link aria-label="رجوع للأصحاب">→</a><a class="gname" href="/u/${encodeURIComponent(p.username)}" data-link><h2>${esc(p.displayName)}</h2><p class="note">@${esc(p.username)} · محادثة خاصة بينكم انتم الاتنين</p></a></div>
+    <div id="dmlist" class="chatlist full" role="log" aria-live="polite">${dmHtml(D)}</div>
+    <form data-form="dmsend" class="chatform full"><input type="text" name="body" maxlength="1000" autocomplete="off" placeholder="اكتب رسالة" aria-label="اكتب رسالة"><label class="photobtn" title="ابعت صورة" aria-label="ابعت صورة">${camIcon}<input type="file" accept="image/*" data-msgphoto="dm" hidden></label><button class="primary" type="submit">ابعت</button></form></div>`;
 }
 function drawBadge() {
   const el = document.getElementById('msgbadge'); if (!el) return;
