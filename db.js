@@ -59,6 +59,30 @@ CREATE TABLE IF NOT EXISTS group_messages (
   deleted_at BIGINT
 );
 CREATE INDEX IF NOT EXISTS group_messages_group ON group_messages (group_id, id);
+CREATE TABLE IF NOT EXISTS friendships (
+  id BIGSERIAL PRIMARY KEY,
+  requester_id BIGINT NOT NULL REFERENCES users(id),
+  addressee_id BIGINT NOT NULL REFERENCES users(id),
+  status TEXT NOT NULL,
+  created_at BIGINT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS friendships_pair ON friendships (LEAST(requester_id, addressee_id), GREATEST(requester_id, addressee_id));
+CREATE INDEX IF NOT EXISTS friendships_addressee ON friendships (addressee_id, status);
+CREATE TABLE IF NOT EXISTS dm_messages (
+  id BIGSERIAL PRIMARY KEY,
+  from_id BIGINT NOT NULL REFERENCES users(id),
+  to_id BIGINT NOT NULL REFERENCES users(id),
+  body TEXT NOT NULL,
+  created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS dm_pair ON dm_messages (from_id, to_id, id);
+CREATE INDEX IF NOT EXISTS dm_inbox ON dm_messages (to_id, from_id, id);
+CREATE TABLE IF NOT EXISTS dm_reads (
+  user_id BIGINT NOT NULL REFERENCES users(id),
+  peer_id BIGINT NOT NULL REFERENCES users(id),
+  last_read_id BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (user_id, peer_id)
+);
 CREATE TABLE IF NOT EXISTS backups (
   id BIGSERIAL PRIMARY KEY,
   user_id BIGINT NOT NULL REFERENCES users(id),
