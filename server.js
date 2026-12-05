@@ -512,22 +512,21 @@ export async function createApp(db) {
   }));
 
   // ----- public people and profiles (open to anyone, no login needed) -----
-  app.get('/api/people', wrap(async (req, res) => {
-    const qs = String(req.query.q || '').trim().toLowerCase().slice(0, 40).replace(/[%_]/g, '');
-    const now = clock();
+  // Search only: there is no endpoint that lists everyone. Needs a login and 2+ characters, 10 results at most.
+  app.get('/api/search', wrap(async (req, res) => {
     const viewer = await authUser(req);
-    const frs = viewer ? await db.query('SELECT requester_id, addressee_id, status FROM friendships WHERE requester_id = $1 OR addressee_id = $1', [viewer]) : [];
-    const ws = weekStartKey(dayKey(now, DEFAULT_TZ));
+    if (!viewer) throw new HttpError(401, 'سجّل دخول عشان تدوّر على ناس.');
+    limit(`search:${viewer}`, 60, 60000);
+    const qs = String(req.query.q || '').trim().toLowerCase().slice(0, 40).replace(/[%_\\]/g, '');
+    const now = clock();
+    if (qs.length < 2) return res.json({ results: [], now, short: true });
+    const frs = await db.query('SELECT requester_id, addressee_id, status FROM friendships WHERE requester_id = $1 OR addressee_id = $1', [viewer]);
     const rows = await db.query(`
-      SELECT u.id, u.username, u.display_name, u.photo_v, s.data,
-        COALESCE(t.total, 0)::bigint AS total, COALESCE(t.week, 0)::bigint AS week, COALESCE(t.days, 0)::bigint AS days
-      FROM users u
-      JOIN user_state s ON s.user_id = u.id
-      LEFT JOIN (SELECT user_id, SUM(end_ms - start_ms) AS total, SUM(CASE WHEN day >= $1 THEN end_ms - start_ms ELSE 0 END) AS week, COUNT(DISTINCT day) AS days
-                 FROM study_sessions WHERE deleted_at IS NULL GROUP BY user_id) t ON t.user_id = u.id
-      WHERE ($2 = '' OR lower(u.username) LIKE '%' || $2 || '%' OR lower(u.display_name) LIKE '%' || $2 || '%')
-      ORDER BY week DESC, total DESC, u.id ASC LIMIT 100`, [ws, qs]);
-    res.json({ weekStart: ws, people: rows.map(r => { const s = JSON.parse(r.data); return { username: r.username, displayName: r.display_name, photoV: Number(r.photo_v) || 0, friend: !viewer ? null : viewer === r.id ? 'self' : friendState(frs.find(f => f.requester_id === r.id || f.addressee_id === r.id), viewer), totalMs: r.total, weekMs: r.week, studiedDays: r.days, look: s.look, equip: s.equip, running: isLive(s.run, now), since: isLive(s.run, now) ? s.run : null, subject: isLive(s.run, now) ? (s.subject || '') : '' }; }), now });
+      SELECT u.id, u.username, u.display_name, u.photo_v, s.data
+      FROM users u JOIN user_state s ON s.user_id = u.id
+      WHERE lower(u.username) LIKE '%' || $1 || '%' OR lower(u.display_name) LIKE '%' || $1 || '%'
+      ORDER BY (lower(u.username) = $1) DESC, (lower(u.display_name) = $1) DESC, (lower(u.username) LIKE $1 || '%') DESC, u.username ASC LIMIT 10`, [qs]);
+    res.json({ now, results: rows.map(r => { const st = JSON.parse(r.data); const live = isLive(st.run, now); return { username: r.username, displayName: r.display_name, photoV: Number(r.photo_v) || 0, look: st.look, equip: st.equip, friend: viewer === r.id ? 'self' : friendState(frs.find(f => f.requester_id === r.id || f.addressee_id === r.id), viewer), running: live, since: live ? st.run : null, subject: live ? (st.subject || '') : '' }; }) });
   }));
   app.get('/api/profile/:username', wrap(async (req, res) => {
     const [u] = await db.query('SELECT id FROM users WHERE username = $1', [String(req.params.username).toLowerCase()]);
