@@ -427,6 +427,23 @@ export async function createApp(db) {
     if (buf.length < 100 || buf[0] !== 0xff || buf[1] !== 0xd8 || buf[2] !== 0xff) throw bad('الملف ده مش صورة صالحة.');
     return { b64: m[1], w: dim(b.w), h: dim(b.h) };
   }
+  const VOICE_MAX_B64 = 2500000; // about 1.8 MB, roughly two minutes of opus
+  const VOICE_TYPES = { 'audio/webm': [0x1a, 0x45, 0xdf, 0xa3], 'audio/ogg': [0x4f, 0x67, 0x67, 0x53], 'audio/mp4': null, 'audio/mpeg': [0x49, 0x44, 0x33] };
+  function readMsgAudio(b) {
+    if (!b || b.audio === undefined || b.audio === null || b.audio === '') return null;
+    const m = /^data:(audio\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/.exec(String(b.audio));
+    if (!m) throw bad('التسجيل ده مش صوت. جرب تسجل تاني.');
+    const mime = m[1].toLowerCase();
+    if (!(mime in VOICE_TYPES)) throw bad('صيغة الصوت دي مش مدعومة. جرب تسجل تاني.');
+    if (m[2].length > VOICE_MAX_B64) throw bad('التسجيل طويل أوي. خليه دقيقتين بالكتير.');
+    const buf = Buffer.from(m[2], 'base64');
+    if (buf.length < 200) throw bad('التسجيل قصير أوي.');
+    const magic = VOICE_TYPES[mime];
+    if (magic && !magic.every((v, i) => buf[i] === v)) throw bad('ملف الصوت ده مش سليم.');
+    if (mime === 'audio/mp4' && buf.slice(4, 8).toString('latin1') !== 'ftyp') throw bad('ملف الصوت ده مش سليم.');
+    const ms = Math.max(0, Math.min(180000, Math.round(Number(b.ms) || 0)));
+    return { b64: m[2], mime, ms };
+  }
   const PHOTO_MAX_B64 = 150000; // about 110 KB; the browser sends about 20 KB
   app.post('/api/account/photo', mutate(async (ctx, b) => {
     limit(`photo:${ctx.id}`, 20, 3600000);
@@ -581,8 +598,8 @@ export async function createApp(db) {
       return { userId: r.id, username: r.username, displayName: r.display_name, photoV: Number(r.photo_v) || 0, studying: isLive(st.run, now), subject: isLive(st.run, now) ? st.subject : '', since: isLive(st.run, now) ? st.run : null, todayMs: mine.get(today) || 0, weekMs: week, look: st.look, equip: st.equip };
     });
   }
-  const msgOut = (r, uid, ownerId) => ({ id: r.id, userId: r.user_id, username: r.username, displayName: r.display_name, photoV: Number(r.photo_v) || 0, at: r.created_at, deleted: !!r.deleted_at, body: r.deleted_at ? '' : r.body, photo: !!r.has_photo && !r.deleted_at, w: r.photo_w || 0, h: r.photo_h || 0, mine: r.user_id === uid });
-  const MSG_SQL = 'SELECT m.id, m.user_id, m.body, m.created_at, m.deleted_at, m.photo_w, m.photo_h, m.photo IS NOT NULL AS has_photo, u.username, u.display_name, u.photo_v FROM group_messages m JOIN users u ON u.id = m.user_id';
+  const msgOut = (r, uid, ownerId) => ({ id: r.id, userId: r.user_id, username: r.username, displayName: r.display_name, photoV: Number(r.photo_v) || 0, at: r.created_at, deleted: !!r.deleted_at, body: r.deleted_at ? '' : r.body, photo: !!r.has_photo && !r.deleted_at, w: r.photo_w || 0, h: r.photo_h || 0, audio: !!r.has_audio && !r.deleted_at, ms: r.audio_ms || 0, mine: r.user_id === uid });
+  const MSG_SQL = 'SELECT m.id, m.user_id, m.body, m.created_at, m.deleted_at, m.photo_w, m.photo_h, m.photo IS NOT NULL AS has_photo, m.audio_ms, m.audio IS NOT NULL AS has_audio, u.username, u.display_name, u.photo_v FROM group_messages m JOIN users u ON u.id = m.user_id';
 
   app.get('/api/groups', wrap(async (req, res) => {
     const uid = await needUser(req);
@@ -663,9 +680,11 @@ export async function createApp(db) {
     const g = await membership(db.query, req.params.id, uid);
     const body = cleanText(req.body.body, 1000);
     const ph = readMsgPhoto(req.body);
-    if (!body && !ph) throw bad('اكتب رسالة أو ابعت صورة.');
+    const au = readMsgAudio(req.body);
+    if (!body && !ph && !au) throw bad('اكتب رسالة أو ابعت صورة أو تسجيل.');
     if (ph) limit(`gphoto:${uid}`, 40, 3600000);
-    const [m] = await db.query('INSERT INTO group_messages (group_id, user_id, body, created_at, photo, photo_w, photo_h) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id', [g.id, uid, body, clock(), ph ? ph.b64 : null, ph ? ph.w : null, ph ? ph.h : null]);
+    if (au) limit(`gvoice:${uid}`, 40, 3600000);
+    const [m] = await db.query('INSERT INTO group_messages (group_id, user_id, body, created_at, photo, photo_w, photo_h, audio, audio_mime, audio_ms) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id', [g.id, uid, body, clock(), ph ? ph.b64 : null, ph ? ph.w : null, ph ? ph.h : null, au ? au.b64 : null, au ? au.mime : null, au ? au.ms : null]);
     const [r] = await db.query(`${MSG_SQL} WHERE m.id = $1`, [m.id]);
     res.json({ message: msgOut(r, uid) });
   }));
@@ -679,6 +698,16 @@ export async function createApp(db) {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
     res.send(Buffer.from(m.photo, 'base64'));
+  }));
+  app.get('/api/groups/:id/messages/:mid/audio', wrap(async (req, res) => {
+    const uid = await needUser(req);
+    const g = await membership(db.query, req.params.id, uid);
+    const [m] = await db.query('SELECT audio, audio_mime FROM group_messages WHERE id = $1 AND group_id = $2 AND deleted_at IS NULL', [Number(req.params.mid), g.id]);
+    if (!m || !m.audio) throw new HttpError(404, 'مفيش تسجيل.');
+    res.setHeader('Content-Type', m.audio_mime || 'audio/webm');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+    res.send(Buffer.from(m.audio, 'base64'));
   }));
   // Messages are never erased: deleting hides the text but keeps the row.
   app.post('/api/groups/:id/messages/:mid/delete', wrap(async (req, res) => {
@@ -813,7 +842,7 @@ export async function createApp(db) {
     const lim = 50;
     const cond = '((from_id = $1 AND to_id = $2) OR (from_id = $2 AND to_id = $1))';
     let rows, hasMore = false;
-    const DM_COLS = 'id, from_id, body, created_at, photo_w, photo_h, photo IS NOT NULL AS has_photo';
+    const DM_COLS = 'id, from_id, body, created_at, photo_w, photo_h, photo IS NOT NULL AS has_photo, audio_ms, audio IS NOT NULL AS has_audio';
     if (after > 0) rows = await db.query(`SELECT ${DM_COLS} FROM dm_messages WHERE ${cond} AND id > $3 ORDER BY id ASC LIMIT 200`, [uid, peer.id, after]);
     else {
       rows = await db.query(`SELECT ${DM_COLS} FROM dm_messages WHERE ${cond} ${before > 0 ? 'AND id < $3' : ''} ORDER BY id DESC LIMIT ${lim + 1}`, before > 0 ? [uid, peer.id, before] : [uid, peer.id]);
@@ -821,17 +850,19 @@ export async function createApp(db) {
     }
     const [mx] = await db.query('SELECT COALESCE(MAX(id), 0) AS m FROM dm_messages WHERE from_id = $2 AND to_id = $1', [uid, peer.id]);
     if (mx.m > 0) await db.query('INSERT INTO dm_reads (user_id, peer_id, last_read_id) VALUES ($1, $2, $3) ON CONFLICT (user_id, peer_id) DO UPDATE SET last_read_id = GREATEST(dm_reads.last_read_id, EXCLUDED.last_read_id)', [uid, peer.id, mx.m]);
-    res.json({ peer: peerOut(peer), messages: rows.map(r => ({ id: r.id, mine: r.from_id === uid, body: r.body, photo: !!r.has_photo, w: r.photo_w || 0, h: r.photo_h || 0, at: r.created_at })), hasMore, now: clock() });
+    res.json({ peer: peerOut(peer), messages: rows.map(r => ({ id: r.id, mine: r.from_id === uid, body: r.body, photo: !!r.has_photo, w: r.photo_w || 0, h: r.photo_h || 0, audio: !!r.has_audio, ms: r.audio_ms || 0, at: r.created_at })), hasMore, now: clock() });
   }));
   app.post('/api/dm/:username', wrap(async (req, res) => {
     const uid = await needUser(req); limit(`dm:${uid}`, 40, 60000);
     const peer = await friendOnly(uid, req.params.username);
     const body = cleanText(req.body?.body, 1000);
     const ph = readMsgPhoto(req.body);
-    if (!body && !ph) throw bad('اكتب رسالة أو ابعت صورة.');
+    const au = readMsgAudio(req.body);
+    if (!body && !ph && !au) throw bad('اكتب رسالة أو ابعت صورة أو تسجيل.');
     if (ph) limit(`dmphoto:${uid}`, 40, 3600000);
-    const [m] = await db.query('INSERT INTO dm_messages (from_id, to_id, body, created_at, photo, photo_w, photo_h) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, created_at', [uid, peer.id, body, clock(), ph ? ph.b64 : null, ph ? ph.w : null, ph ? ph.h : null]);
-    res.json({ message: { id: m.id, mine: true, body, photo: !!ph, w: ph ? ph.w : 0, h: ph ? ph.h : 0, at: m.created_at } });
+    if (au) limit(`dmvoice:${uid}`, 40, 3600000);
+    const [m] = await db.query('INSERT INTO dm_messages (from_id, to_id, body, created_at, photo, photo_w, photo_h, audio, audio_mime, audio_ms) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id, created_at', [uid, peer.id, body, clock(), ph ? ph.b64 : null, ph ? ph.w : null, ph ? ph.h : null, au ? au.b64 : null, au ? au.mime : null, au ? au.ms : null]);
+    res.json({ message: { id: m.id, mine: true, body, photo: !!ph, w: ph ? ph.w : 0, h: ph ? ph.h : 0, audio: !!au, ms: au ? au.ms : 0, at: m.created_at } });
   }));
 
   // A private photo is visible only to the two friends in the conversation.
@@ -843,6 +874,15 @@ export async function createApp(db) {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
     res.send(Buffer.from(m.photo, 'base64'));
+  }));
+  app.get('/api/dm/audio/:mid', wrap(async (req, res) => {
+    const uid = await needUser(req);
+    const [m] = await db.query('SELECT audio, audio_mime FROM dm_messages WHERE id = $1 AND (from_id = $2 OR to_id = $2)', [Number(req.params.mid), uid]);
+    if (!m || !m.audio) throw new HttpError(404, 'مفيش تسجيل.');
+    res.setHeader('Content-Type', m.audio_mime || 'audio/webm');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+    res.send(Buffer.from(m.audio, 'base64'));
   }));
   app.get(['/', '/character', '/log', '/people', '/account', '/groups', '/friends', '/m/:name', '/g/:id', '/g/:id/chat', '/join/:code', '/u/:name'], (req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.sendFile(path.join(__dirname, 'public', 'index.html')); });
   app.use('/api', (req, res) => res.status(404).json({ error: 'مش موجود.' }));
