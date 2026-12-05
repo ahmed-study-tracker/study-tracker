@@ -1,0 +1,566 @@
+// Study tracker client. Plain JS, no build step. All rules live on the server.
+const $app = document.getElementById('app');
+const S = { cat: null, view: null, t0: 0, route: null, ui: { logView: 'day', slot: 'top', manualOpen: false, mH: '', mM: '', mSubj: '', mDay: '0', edit: null, del: '', ask: false, draft: '', msg: '', people: null, q: '', profile: null, bk: '', bkShow: false, rs: '', rsSure: false, bkMsg: '', authMode: 'login', err: '', pw: {}, groups: null, group: null, join: null, gmsg: '', recovery: null, forgot: false, rcNew: '' } };
+
+// ---------- helpers ----------
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ar = n => Number(n).toLocaleString('ar-EG');
+const hoursText = ms => {
+  const m = Math.floor(ms / 60000), h = Math.floor(m / 60), r = m % 60;
+  if (h === 0) return `${ar(r)} دقيقة`;
+  return r === 0 ? `${ar(h)} ساعة` : `${ar(h)} ساعة و${ar(r)} دقيقة`;
+};
+const clock = ms => { const s = Math.floor(ms / 1000); return [Math.floor(s / 3600), Math.floor((s % 3600) / 60), s % 60].map(v => String(v).padStart(2, '0')).join(':'); };
+const dayName = k => { const [y, m, d] = k.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d, 12)).toLocaleDateString('ar-EG', { weekday: 'long', timeZone: 'UTC' }); };
+const hm = (ms, tz) => new Date(ms).toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: tz });
+const noSubj = 'من غير موضوع';
+const subjName = n => n || noSubj;
+
+async function api(method, url, body) {
+  const r = await fetch(url, { method, headers: body !== undefined ? { 'content-type': 'application/json' } : {}, body: body !== undefined ? JSON.stringify(body) : undefined, credentials: 'same-origin' });
+  let j = {};
+  try { j = await r.json(); } catch {}
+  if (!r.ok) { const e = new Error(j.error || 'حصلت مشكلة. جرب تاني.'); e.status = r.status; throw e; }
+  return j;
+}
+let toastT;
+function toast(msg, err) {
+  document.querySelector('.toast')?.remove();
+  const t = document.createElement('div'); t.className = 'toast' + (err ? ' err' : ''); t.textContent = msg; t.setAttribute('role', 'status');
+  document.body.appendChild(t); clearTimeout(toastT); toastT = setTimeout(() => t.remove(), 4000);
+}
+function setView(v) { S.view = v; S.t0 = Date.now(); }
+async function act(url, body, { msg } = {}) {
+  try {
+    const r = await api('POST', url, body || {});
+    setView(r.view);
+    if (r.message) toast(r.message);
+    if (msg) toast(msg);
+    render();
+    return r;
+  } catch (e) {
+    if (e.status === 401) { S.view = null; return go('/'); }
+    toast(e.message, true);
+  }
+}
+
+// ---------- character drawing (ported from the original page) ----------
+const INK = '#251f21';
+const hexOf = (list, v) => (list.find(x => x.value === v) || list[0]).hex;
+const clothById = id => S.cat.clothes.find(c => c.id === id);
+function character(equip, look) {
+  const L = S.cat.lookOptions;
+  const SKIN = hexOf(L.skin, look.skin), HAIR = hexOf(L.hairColor, look.hairColor);
+  const sx = look.build === 'slim' ? 0.86 : look.build === 'broad' ? 1.2 : 1;
+  const get = s => (equip[s] ? clothById(equip[s]) : undefined);
+  const top = get('top'), bottom = get('bottom'), head = get('head'), face = get('face'), feet = get('feet'), neck = get('neck');
+  const topColor = top?.color ?? '#cfd6d3';
+  const longSleeve = top?.design === 'hoodie' || top?.design === 'coat';
+  const accent = top?.accent ?? '#585254';
+  const bottomColor = bottom?.color ?? '#585254';
+  const short = bottom?.design === 'short';
+  const legBottom = short ? 48 : 53;
+  let s = `<g stroke-linejoin="round"><g transform="translate(20 0) scale(${sx} 1) translate(-20 0)">`;
+  s += `<rect x="12" y="43" width="16" height="${legBottom - 43}" rx="2" fill="${bottomColor}" stroke="${INK}" stroke-width="1"/><line x1="20" y1="45" x2="20" y2="${legBottom}" stroke="${INK}" stroke-width="0.8"/>`;
+  if (short) s += `<rect x="13" y="48" width="6" height="5" fill="${SKIN}" stroke="${INK}" stroke-width="0.8"/><rect x="21" y="48" width="6" height="5" fill="${SKIN}" stroke="${INK}" stroke-width="0.8"/>`;
+  s += `<rect x="11" y="53" width="9" height="5" rx="2" fill="${feet?.color ?? SKIN}" stroke="${INK}" stroke-width="1"/><rect x="20" y="53" width="9" height="5" rx="2" fill="${feet?.color ?? SKIN}" stroke="${INK}" stroke-width="1"/>`;
+  s += `<rect x="6" y="28" width="5" height="${longSleeve ? 14 : 7}" rx="2" fill="${topColor}" stroke="${INK}" stroke-width="1"/><rect x="29" y="28" width="5" height="${longSleeve ? 14 : 7}" rx="2" fill="${topColor}" stroke="${INK}" stroke-width="1"/>`;
+  if (!longSleeve) s += `<rect x="6.5" y="35" width="4" height="6" rx="2" fill="${SKIN}" stroke="${INK}" stroke-width="0.8"/><rect x="29.5" y="35" width="4" height="6" rx="2" fill="${SKIN}" stroke="${INK}" stroke-width="0.8"/>`;
+  s += `<rect x="11" y="27" width="18" height="19" rx="4" fill="${topColor}" stroke="${INK}" stroke-width="1"/>`;
+  const d = top?.design;
+  if (d === 'stripes') s += [31, 35, 39, 43].map(y => `<rect x="11.5" y="${y}" width="17" height="2" fill="${accent}"/>`).join('');
+  if (d === 'star') s += `<polygon points="20,31 21.6,34.6 25.5,35 22.6,37.5 23.5,41.3 20,39.3 16.5,41.3 17.4,37.5 14.5,35 18.4,34.6" fill="${accent}"/>`;
+  if (d === 'heart') s += `<path d="M20 41 C13 36 15 31 18 32.5 C19 33 20 34 20 34 C20 34 21 33 22 32.5 C25 31 27 36 20 41Z" fill="${accent}"/>`;
+  if (d === 'cross') s += `<path d="M18.3 31 H21.7 V34.3 H25 V37.7 H21.7 V41 H18.3 V37.7 H15 V34.3 H18.3Z" fill="${accent}"/>`;
+  if (d === 'pocket') s += `<rect x="14" y="32" width="6" height="6" rx="1" fill="${accent}" stroke="${INK}" stroke-width="0.6"/>`;
+  if (d === 'jersey') s += `<rect x="17" y="27.5" width="6" height="18" fill="${accent}"/><text x="20" y="40" font-size="7" text-anchor="middle" fill="#d9434e" font-weight="700">10</text>`;
+  if (d === 'hoodie') s += `<path d="M13 28 C14 22 26 22 27 28 C24 31 16 31 13 28Z" fill="${accent}" stroke="${INK}" stroke-width="0.8"/><rect x="14" y="38" width="12" height="5" rx="1.5" fill="${accent}"/>`;
+  if (d === 'coat') s += `<line x1="20" y1="28" x2="20" y2="46" stroke="${accent}" stroke-width="0.8"/><path d="M20 28 L15 33 L20 36Z M20 28 L25 33 L20 36Z" fill="#e8e6e6" stroke="${accent}" stroke-width="0.6"/><circle cx="21.8" cy="39" r="0.8" fill="${accent}"/><circle cx="21.8" cy="43" r="0.8" fill="${accent}"/>`;
+  if (neck) s += `<path d="M15 27 C14 38 26 38 25 27" fill="none" stroke="${INK}" stroke-width="1.2"/><circle cx="20" cy="39" r="2.2" fill="#8d8789" stroke="${INK}" stroke-width="0.8"/>`;
+  s += `</g><circle cx="20" cy="16" r="11" fill="${SKIN}" stroke="${INK}" stroke-width="1"/>`;
+  const hs = look.hairStyle;
+  if (hs === 'short') s += `<path d="M9 14 C9 2 31 2 31 14 C26 8 14 8 9 14Z" fill="${HAIR}"/>`;
+  if (hs === 'buzz') s += `<path d="M10 13 C10 4 30 4 30 13 C26 9 14 9 10 13Z" fill="${HAIR}" opacity="0.85"/>`;
+  if (hs === 'spiky') s += `<path d="M9 14 L10 4 L14 9 L17 1 L20 8 L24 1 L26 9 L30 4 L31 14 C26 9 14 9 9 14Z" fill="${HAIR}"/>`;
+  if (hs === 'curly') s += `<g fill="${HAIR}">${[[11, 10], [15, 6], [20, 5], [25, 6], [29, 10], [12, 14], [28, 14]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="4.2"/>`).join('')}</g>`;
+  if (hs === 'long') s += `<path d="M9 14 C9 2 31 2 31 14 C26 8 14 8 9 14Z" fill="${HAIR}"/><path d="M9 13 L7.5 30 L13 30 L12.5 14Z" fill="${HAIR}"/><path d="M31 13 L32.5 30 L27 30 L27.5 14Z" fill="${HAIR}"/>`;
+  if (look.beard !== 'none') s += `<g fill="${HAIR}" opacity="${look.beard === 'stubble' ? 0.35 : 1}"><path d="M9.5 17 C9.5 29 30.5 29 30.5 17 L29 17 C28 23.5 25 24.8 20 24.8 C15 24.8 12 23.5 11 17Z"/>${look.beard === 'full' ? '<path d="M15 20.3 Q20 18.8 25 20.3 Q20 22 15 20.3Z"/>' : ''}</g>`;
+  s += `<circle cx="16" cy="17" r="1.3" fill="${INK}"/><circle cx="24" cy="17" r="1.3" fill="${INK}"/><path d="M17 21.5 Q20 24 23 21.5" fill="none" stroke="${INK}" stroke-width="0.9" stroke-linecap="round"/>`;
+  if (face?.design === 'glasses' || (!face && look.glasses)) s += `<circle cx="16" cy="17" r="4" fill="none" stroke="${INK}" stroke-width="1"/><circle cx="24" cy="17" r="4" fill="none" stroke="${INK}" stroke-width="1"/>`;
+  if (face?.design === 'sun') s += `<rect x="11" y="13.5" width="8.5" height="6" rx="2" fill="${INK}"/><rect x="20.5" y="13.5" width="8.5" height="6" rx="2" fill="${INK}"/><line x1="19.5" y1="15" x2="20.5" y2="15" stroke="${INK}"/>`;
+  if (head?.design === 'cap') s += `<path d="M8.5 12 C9 -1 31 -1 31.5 12Z" fill="${head.color}" stroke="${INK}" stroke-width="1"/><rect x="20" y="9.5" width="17" height="3.4" rx="1.7" fill="${head.color}" stroke="${INK}" stroke-width="0.9"/>`;
+  if (head?.design === 'beanie') s += `<path d="M8.5 11 C8.5 -2 31.5 -2 31.5 11Z" fill="${head.color}" stroke="${INK}" stroke-width="1"/><rect x="8" y="9" width="24" height="4" rx="2" fill="${head.color}" stroke="${INK}" stroke-width="1"/><circle cx="20" cy="-0.5" r="2.4" fill="#fff" stroke="${INK}" stroke-width="0.8"/>`;
+  return s + '</g>';
+}
+const avatar = (equip, look, w = 120) => `<svg viewBox="-8 -8 56 76" role="img" aria-label="شكل الشخصية" style="width:${w}px;height:auto">${character(equip, look)}</svg>`;
+const clothPreview = (c, look) => `<svg viewBox="-6 -6 52 70" role="img" aria-label="${esc(c.name)}" style="width:100%;max-width:92px;height:auto;display:block;margin:0 auto">${character({ [c.slot]: c.id }, look)}</svg>`;
+function room(owned, equip, look) {
+  const has = id => owned.includes(id);
+  let s = `<svg viewBox="0 0 300 200" role="img" aria-label="أوضة الشخصية" style="width:100%;height:auto;display:block;border-radius:12px;background:#f4efec">`;
+  s += `<rect x="0" y="0" width="300" height="140" fill="#f4efec"/><rect x="0" y="140" width="300" height="60" fill="#d9c9bd"/><rect x="120" y="22" width="60" height="50" rx="3" fill="#cfe3ee" stroke="#585254" stroke-width="2"/><line x1="150" y1="22" x2="150" y2="72" stroke="#585254" stroke-width="2"/>`;
+  if (has('curtain')) s += `<rect x="112" y="18" width="14" height="62" fill="#73a89a"/><rect x="174" y="18" width="14" height="62" fill="#73a89a"/>`;
+  if (has('rug')) s += `<ellipse cx="150" cy="178" rx="70" ry="14" fill="#73a89a" opacity="0.75"/>`;
+  if (has('closet')) s += `<g><rect x="6" y="50" width="50" height="92" fill="#a98467" stroke="#251f21" stroke-width="1.5"/><line x1="31" y1="50" x2="31" y2="142" stroke="#251f21"/><circle cx="27" cy="96" r="2" fill="#251f21"/><circle cx="35" cy="96" r="2" fill="#251f21"/></g>`;
+  if (has('shelf')) s += `<g><rect x="196" y="40" width="50" height="5" fill="#a98467"/><rect x="200" y="28" width="6" height="12" fill="#ed313e"/><rect x="207" y="26" width="6" height="14" fill="#73a89a"/><rect x="214" y="30" width="6" height="10" fill="#585254"/><rect x="221" y="27" width="6" height="13" fill="#e0b84f"/></g>`;
+  if (has('bed')) s += `<g><rect x="196" y="112" width="98" height="46" rx="4" fill="#7d93b8" stroke="#251f21" stroke-width="1.5"/><rect x="196" y="100" width="12" height="62" fill="#a98467"/>${has('pillow') ? '<rect x="210" y="114" width="26" height="14" rx="5" fill="#fff" stroke="#585254"/>' : ''}</g>`;
+  if (has('desk')) s += `<g><rect x="62" y="108" width="84" height="8" fill="#a98467" stroke="#251f21"/><rect x="66" y="116" width="6" height="40" fill="#a98467"/><rect x="136" y="116" width="6" height="40" fill="#a98467"/>${has('pc') ? '<g><rect x="84" y="84" width="40" height="24" rx="2" fill="#251f21"/><rect x="88" y="88" width="32" height="16" fill="#9ed0e6"/></g>' : ''}${has('lamp') ? '<g><rect x="130" y="92" width="3" height="16" fill="#251f21"/><path d="M122 92 L141 92 L135 80 L128 80 Z" fill="#e0b84f"/></g>' : ''}</g>`;
+  if (has('plant')) s += `<g><rect x="262" y="164" width="18" height="18" fill="#c46a4a"/><path d="M271 164 C255 148 262 138 271 150 C280 138 287 148 271 164Z" fill="#4c8a5b"/></g>`;
+  s += `<g transform="translate(92,106) scale(1.4)">${character(equip, look)}</g></svg>`;
+  return s;
+}
+
+// ---------- shared pieces ----------
+const choices = (label, key, opts, cur) => `<label class="f">${label}</label><div class="choices">${opts.map(o => `<button type="button" data-action="look" data-k="${key}" data-v="${esc(o.value)}" aria-pressed="${cur === o.value}">${esc(o.label)}</button>`).join('')}</div>`;
+const row = (name, detail, val, on) => `<div class="row"><div class="main"><b>${esc(name)}</b>${detail ? `<span class="note">${esc(detail)}</span>` : ''}</div><div class="val${on ? ' on' : ''}">${esc(val)}</div></div>`;
+function logHtml(v) {
+  const U = S.ui;
+  const seg = `<div class="seg" role="group" aria-label="نوع السجل"><button data-action="logview" data-v="day" aria-pressed="${U.logView === 'day'}">سجل يومي</button><button data-action="logview" data-v="week" aria-pressed="${U.logView === 'week'}">سجل أسبوعي</button></div>`;
+  if (!v.days.length) return seg + '<p class="note">لسه مفيش مذاكرة متسجلة.</p>';
+  const subj = d => d.subjects.length ? d.subjects.map(s => `${subjName(s.name)} (${hoursText(s.ms)})`).join('، ') : '';
+  let body;
+  if (U.logView === 'day') {
+    body = v.days.map(d => row(`${dayName(d.day)} ${d.day}${d.day === v.today ? ' (النهارده)' : ''}`, `${ar(Math.floor(d.ms / 60000))} دولار${subj(d) ? ' · ' + subj(d) : ''}`, hoursText(d.ms), d.day === v.today)).join('');
+  } else {
+    body = v.weeks.map(w => `<div>${row(`أسبوع ${w.start} لـ ${w.end}${w.start === v.week.start ? ' (الأسبوع ده)' : ''}`, `${ar(w.pct)}٪ من هدف ${ar(v.wtarget)} ساعة · ${w.days.length === 1 ? 'يوم واحد' : w.days.length === 2 ? 'يومين' : `${ar(w.days.length)} ${w.days.length <= 10 ? 'أيام' : 'يوم'}`}`, hoursText(w.ms), w.start === v.week.start)}<div class="wdays">${w.days.map(d => `<div class="wday"><b>${dayName(d.day)} ${d.day.slice(5)}</b> · ${hoursText(d.ms)}<span>${d.subjects.length ? esc(subj(d)) : 'مفيش تفاصيل مواضيع'}</span></div>`).join('')}</div></div>`).join('');
+  }
+  return seg + body + `<p class="note">إجمالي كل المذاكرة: ${hoursText(v.allMs)}. كل يوم وكل جلسة وكل موضوع بيفضلوا متسجلين ومبيتمسحوش. نسبة الأسابيع القديمة محسوبة على هدف الأسبوع الحالي.</p>`;
+}
+const petBlock = v => {
+  const p = v.pet, T = S.cat.FOOD_TARGET;
+  return `<div class="bar hp" role="progressbar" aria-label="صحة الشخصية" aria-valuenow="${p.health}" aria-valuemin="0" aria-valuemax="100"><div style="width:${p.health}%"></div></div>
+  <p class="note">صحة الشخصية: ${ar(p.health)} من ١٠٠. ${p.fedToday ? 'اتغذت النهارده.' : `أكلتها النهارده ${ar(p.foodToday)} من ${ar(T)} دولار.`}</p>
+  ${p.strikes >= 1 ? `<div class="callout danger"><b>الشخصية بتموت!</b>عدّى يوم من غير أكل وصحتها نزلت ٥٠. لو اليوم ده خلص من غير ما تاكل بـ${ar(T)} دولار، كل اللي اشتريته ليها (الأثاث واللبس) وكل فلوسك (الدولارات) هيتمسحوا.</div>` : ''}
+  ${p.resets > 0 && p.lastReset === v.today ? `<div class="callout danger"><b>الشخصية ماتت</b>اتمسح كل اللي اشتريته ليها (الأثاث واللبس) وكل فلوسك، وبدأت من صفر دولار. ساعات مذاكرتك ودولاراتك والسجل زي ما هم.</div>` : ''}`;
+};
+const moneyLines = v => `كسبت ${ar(v.earned)} دولار · صرفت ${ar(v.spent.total)} دولار (أثاث ولبس ${ar(v.spent.shop)}، أكل ${ar(v.spent.food)}${v.spent.death > 0 ? `، راحوا بسبب موت الشخصية ${ar(v.spent.death)}` : ''}).`;
+
+// ---------- pages ----------
+function shell(inner, active) {
+  const v = S.view;
+  const tabs = v ? [['/', 'المذاكرة'], ['/character', 'الشخصية'], ['/log', 'السجل'], ['/groups', 'الجروبات'], ['/people', 'الناس'], ['/account', 'حسابي']] : [['/', 'دخول'], ['/people', 'الناس']];
+  return `<header class="top"><h1>عداد المذاكرة</h1>${v ? `<span class="chip">معايا <span class="js-balance">${ar(v.balance)}</span> دولار</span>` : ''}</header>${inner}<nav class="tabs" aria-label="التنقل"><div class="in">${tabs.map(([p, l]) => `<a href="${p}" data-link ${active === p ? 'aria-current="page"' : ''}>${l}</a>`).join('')}</div></nav>`;
+}
+function recoveryScreen() {
+  return `<div class="auth"><h1>احفظ كود الاسترجاع</h1><section class="card"><p>الكود ده هو الطريقة الوحيدة لو نسيت الباسورد. هيظهرلك مرة واحدة بس. اكتبه أو صوّر الشاشة واحتفظ بيه في مكان آمن.</p>
+  <div class="money" style="margin:12px 0"><b dir="ltr" style="font-size:26px;letter-spacing:.06em">${esc(S.ui.recovery)}</b></div>
+  <div class="actions"><button class="small" data-action="copyrc">انسخ الكود</button></div>
+  <div class="callout danger"><b>مهم</b>أي حد معاه الكود ده والاسم بتاعك يقدر يغيّر الباسورد. متبعتهوش لحد.</div>
+  <div class="actions"><button class="primary big" data-action="rcdone">حفظته، كمّل</button></div></section></div>`;
+}
+function authPage() {
+  if (S.ui.recovery) return recoveryScreen();
+  const U = S.ui, reg = U.authMode === 'register';
+  if (U.forgot) return `<div class="auth"><h1>نسيت الباسورد</h1><section class="card"><form data-form="recover">
+    <label class="f" for="ru">اسم المستخدم</label><input id="ru" class="ltr" type="text" name="username" autocapitalize="none" required>
+    <label class="f" for="rc">كود الاسترجاع (اللي اتعرضلك وقت عمل الحساب)</label><input id="rc" class="ltr" type="text" name="code" autocapitalize="characters" required>
+    <label class="f" for="rp">الباسورد الجديد (٨ حروف على الأقل)</label><input id="rp" class="ltr" type="password" name="newPassword" autocomplete="new-password" required>
+    ${U.err ? `<div class="callout err" role="alert">${esc(U.err)}</div>` : ''}
+    <div class="actions"><button class="primary big" type="submit">غيّر الباسورد</button><button class="ghost" type="button" data-action="noforgot">رجوع</button></div></form></section></div>`;
+  return `<div class="auth"><h1>عداد المذاكرة</h1><p class="note" style="text-align:center">اعمل حساب وذاكر، والبيانات بتفضل معاك على أي موبايل.</p>
+  <section class="card"><div class="seg"><button data-action="authmode" data-v="login" aria-pressed="${!reg}">دخول</button><button data-action="authmode" data-v="register" aria-pressed="${reg}">حساب جديد</button></div>
+  <form data-form="auth">
+    <label class="f" for="u">اسم المستخدم (إنجليزي)</label><input id="u" class="ltr" type="text" name="username" autocomplete="username" autocapitalize="none" required>
+    ${reg ? `<label class="f" for="dn">الاسم اللي هيظهر للناس</label><input id="dn" type="text" name="displayName" maxlength="30" autocomplete="nickname">` : ''}
+    <label class="f" for="p">الباسورد ${reg ? '(٨ حروف على الأقل)' : ''}</label><input id="p" class="ltr" type="password" name="password" autocomplete="${reg ? 'new-password' : 'current-password'}" required>
+    ${U.err ? `<div class="callout err" role="alert">${esc(U.err)}</div>` : ''}
+    <div class="actions"><button class="primary big" type="submit">${reg ? 'اعمل الحساب' : 'ادخل'}</button></div>
+  </form>
+  ${reg ? `<div class="callout public"><b>الملف بتاعك عام</b>أي حد يقدر يفتح ملفك ويشوف ساعات مذاكرتك والمواضيع والأيام والسجل والشخصية والفلوس. الباسورد والإعدادات بس خاصة بيك. هتاخد كود استرجاع مرة واحدة بعد ما تعمل الحساب، احفظه عشان لو نسيت الباسورد.</div>` : `<p class="note" style="text-align:center"><a href="#" data-action="forgot">نسيت الباسورد؟</a></p>`}
+  </section><p class="note" style="text-align:center"><a href="/people" data-link>شوف الناس والملفات العامة</a></p></div>`;
+}
+function studyPage() {
+  const v = S.view, U = S.ui;
+  const run = v.running;
+  const tz = v.tz;
+  const sess = v.todaySessions || [];
+  const manual = v.manual || [];
+  const dayOpts = [0, 1, 2, 3, 4, 5, 6].map(i => `<button type="button" data-action="mday" data-v="${i}" aria-pressed="${U.mDay === String(i)}">${i === 0 ? 'النهارده' : i === 1 ? 'امبارح' : ar(i) + ' أيام فاتت'}</button>`).join('');
+  return `<section class="card"><h2>النهارده</h2>
+    <div class="clock" id="clock" aria-live="off">${clock(v.todayMs)}</div>
+    <p class="note"><span id="runstate">${run ? 'العداد شغال' : 'العداد واقف'}</span>. اليوم بيبدأ ٥ الفجر وبيتصفر ٥ الفجر اللي بعده.</p>
+    <div class="actions">${!run ? (U.ask ? '' : '<button class="primary big" data-action="ask">ابدأ المذاكرة</button>') : '<button class="big" data-action="stop">وقّف</button>'}</div>
+    ${!run && U.ask ? `<div><label class="f" for="subj">هتذاكر إيه؟</label><input id="subj" type="text" maxlength="60" data-model="draft" value="${esc(U.draft)}"><div class="actions"><button class="primary" data-action="start" data-with="1">ابدأ</button><button class="ghost" data-action="start">ابدأ من غير موضوع</button><button class="ghost" data-action="cancelask">إلغاء</button></div></div>` : ''}
+    ${run ? `<p class="note">بتذاكر: <strong>${esc(subjName(run.subject))}</strong></p>` : ''}
+    <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div id="dbar" style="width:0%"></div></div>
+    <p class="note" id="dnote"></p></section>
+  <section class="card"><h2>هدف اليوم</h2><div class="stepper"><button class="small" data-action="target" data-d="-0.5" ${v.target <= 0.5 ? 'disabled' : ''}>أقل</button><strong>${ar(v.target)} ساعة</strong><button class="small" data-action="target" data-d="0.5" ${v.target >= 16 ? 'disabled' : ''}>أكتر</button></div></section>
+  <section class="card"><h2>هدف الأسبوع</h2><div class="stepper"><button class="small" data-action="wtarget" data-d="-1" ${v.wtarget <= 1 ? 'disabled' : ''}>أقل</button><strong>${ar(v.wtarget)} ساعة</strong><button class="small" data-action="wtarget" data-d="1" ${v.wtarget >= 100 ? 'disabled' : ''}>أكتر</button></div>
+    <div class="pct"><strong id="wpct">٠٪</strong><span id="wtxt"></span></div><div class="bar big"><div id="wbar" style="width:0%"></div></div>
+    <p class="note">الأسبوع بيبدأ السبت ٥ الفجر وبيخلص السبت اللي بعده ٥ الفجر. بدأ في ${v.week.start}.</p></section>
+  <section class="card"><h2>جلسات النهارده</h2>${sess.length || run ? sess.map(x => row(subjName(x.subject), x.manual ? 'تسجيل يدوي' : `${hm(x.start, tz)} لحد ${hm(x.end, tz)}`, `${ar(Math.max(1, Math.round((x.end - x.start) / 60000)))} دقيقة`)).join('') + (run ? row(subjName(run.subject), `من ${hm(run.since, tz)} (شغال دلوقتي)`, 'شغال', true) : '') : '<p class="note">لسه مفيش جلسات النهارده.</p>'}</section>
+  <section class="card"><h2>سجّل جلسة قديمة</h2>
+    ${!U.manualOpen ? '<button data-action="mopen">سجّل جلسة قديمة</button>' : `<p class="note">${U.edit ? `بتعدل جلسة يوم ${esc(U.edit.day)}.` : 'للمذاكرة اللي ذاكرتها قبل ما تستخدم العداد. بتدخل في اليوم والدولارات والهدف زي أي جلسة.'}</p>
+      <label class="f" for="mh">ساعات</label><input id="mh" type="text" inputmode="numeric" data-model="mH" value="${esc(U.mH)}">
+      <label class="f" for="mm">دقايق</label><input id="mm" type="text" inputmode="numeric" data-model="mM" value="${esc(U.mM)}">
+      <label class="f" for="ms">ذاكرت إيه؟ (مثلا: فارما، صفحات ١٠٠ لـ١٠٩)</label><input id="ms" type="text" maxlength="60" data-model="mSubj" value="${esc(U.mSubj)}">
+      ${U.edit ? '' : `<label class="f">اليوم</label><div class="choices">${dayOpts}</div>`}
+      <div class="actions"><button class="primary" data-action="msave">${U.edit ? 'احفظ التعديل' : 'سجّل'}</button><button class="ghost" data-action="mclose">قفل</button></div>`}
+    ${manual.length ? `<p class="note">الجلسات اللي سجلتها يدوي:</p>${manual.map(m => `<div class="row"><div class="main"><b>${esc(subjName(m.subject))}</b><span class="note">${esc(m.day)} · ${hoursText(m.ms)}</span></div><div class="actions" style="margin:0"><button class="small" data-action="medit" data-id="${m.id}">عدّل</button><button class="small ${U.del === String(m.id) ? 'danger' : 'ghost'}" data-action="mdel" data-id="${m.id}">${U.del === String(m.id) ? 'أكيد؟ امسح' : 'امسح'}</button></div></div>`).join('')}` : ''}</section>`;
+}
+function characterPage() {
+  const v = S.view, cat = S.cat, U = S.ui, L = cat.lookOptions;
+  const own = id => v.owned.includes(id);
+  const bal = v.balance;
+  const fed = v.pet.fedToday;
+  return `<section class="card"><h2>شكل الشخصية</h2>
+    <div class="preview">${avatar(v.equip, v.look, 120)}<div class="money" role="status"><span>معايا</span><b class="js-balance">${ar(bal)}</b><span>دولار</span></div></div>
+    <p class="note">${moneyLines(v)}</p>
+    ${choices('لون البشرة', 'skin', L.skin, v.look.skin)}${choices('شكل الشعر', 'hairStyle', L.hairStyle, v.look.hairStyle)}${choices('لون الشعر', 'hairColor', L.hairColor, v.look.hairColor)}${choices('دقن', 'beard', L.beard, v.look.beard)}
+    ${choices('نضارة', 'glasses', [{ value: 'no', label: 'من غير' }, { value: 'yes', label: 'بنضارة' }], v.look.glasses ? 'yes' : 'no')}${choices('البنية', 'build', L.build, v.look.build)}
+    <p class="note">النضارة اللي بتشتريها من المحل بتظهر فوق دي لو لبستها.</p></section>
+  <section class="card"><h2>صحة الشخصية وأكلها</h2>${petBlock(v)}
+    <p class="note">كل يوم (من ٥ الفجر لـ٥ الفجر) لازم الشخصية تاكل بـ${ar(cat.FOOD_TARGET)} دولار على الأقل، والأكل بيرجّع صحتها ١٠٠. لو يوم خلص من غير أكل صحتها تنزل ٥٠، ولو يوم تاني كمان خلص من غير أكل يتمسح كل اللي اشتريته ليها وكل فلوسك (الدولارات) وتبدأ من صفر. الأكل بيخصم من نفس رصيد الدولارات، وبيتسجل لوحده.</p>
+    ${cat.foods.map(f => `<div class="row"><div class="main"><b>${esc(f.name)}</b><span class="note">${fed ? 'الشخصية شبعانة النهارده' : bal >= f.price ? 'تقدر تأكلها' : `ناقصك ${ar(f.price - bal)} دولار`}</span></div><div class="actions" style="margin:0"><span class="val">${ar(f.price)} دولار</span><button class="small" data-action="feed" data-id="${f.id}" ${fed || bal < f.price ? 'disabled' : ''}>أكّلها</button></div></div>`).join('')}</section>
+  <section class="card"><h2>أوضة الشخصية والأثاث</h2>${room(v.owned, v.equip, v.look)}
+    ${cat.furniture.map(it => `<div class="row"><div class="main"><b>${esc(it.name)}</b><span class="note">${own(it.id) ? 'اشتريته' : bal >= it.price ? 'تقدر تشتريه' : `ناقصك ${ar(it.price - bal)} دولار`}</span></div><div class="actions" style="margin:0"><span class="val${own(it.id) ? ' on' : ''}">${ar(it.price)} دولار</span>${own(it.id) ? '' : `<button class="small" data-action="buy" data-id="${it.id}" ${bal < it.price ? 'disabled' : ''}>اشتري</button>`}</div></div>`).join('')}</section>
+  <section class="card"><h2>محل اللبس</h2><p class="note">اشتري اللبس بالدولارات، وبعدين دوس «البس» عشان الشخصية تلبسه في الأوضة فوق. «اقلع» بيشيله.</p>
+    <div class="choices">${cat.slots.map(x => `<button data-action="slot" data-v="${x.value}" aria-pressed="${U.slot === x.value}">${x.label}</button>`).join('')}</div>
+    <div class="grid">${cat.clothes.filter(c => c.slot === U.slot).map(c => {
+      const has = own(c.id), worn = v.equip[c.slot] === c.id && has;
+      return `<div class="item">${clothPreview(c, v.look)}<strong>${esc(c.name)}</strong><span class="note">${ar(c.price)} دولار${has ? ' · اشتريته' : ''}</span>${!has ? `<button class="small" data-action="buy" data-id="${c.id}" ${bal < c.price ? 'disabled' : ''}>${bal >= c.price ? 'اشتري' : `ناقصك ${ar(c.price - bal)}`}</button>` : `<button class="small ${worn ? '' : 'primary'}" data-action="equip" data-id="${c.id}">${worn ? 'اقلع' : 'البس'}</button>`}</div>`;
+    }).join('')}</div></section>`;
+}
+function logPage() { return `<section class="card"><h2>السجل</h2>${logHtml(S.view)}</section>`; }
+function peoplePage() {
+  const U = S.ui, P = U.people;
+  const list = P ? (P.people.length ? P.people.map(p => `<a class="person" href="/u/${encodeURIComponent(p.username)}" data-link>${avatar(p.equip, p.look, 44)}<div class="main"><b>${esc(p.displayName)}${p.running ? ' 🟢' : ''}</b><span class="note">@${esc(p.username)} · الأسبوع ده ${hoursText(p.weekMs)} · الإجمالي ${hoursText(p.totalMs)} · ${ar(p.studiedDays)} يوم</span></div></a>`).join('') : '<p class="note">مفيش حد بالاسم ده.</p>') : '<p class="note">جاري التحميل…</p>';
+  return `<section class="card"><h2>الناس</h2><div class="callout public">كل الملفات عامة: أي حد يقدر يشوف ساعات مذاكرتك ومواضيعك وأيامك وسجلك وشخصيتك وفلوسك.</div>
+    <form data-form="search"><label class="f" for="q">دوّر على حد</label><input id="q" type="search" data-model="q" value="${esc(U.q)}" placeholder="الاسم أو اسم المستخدم"></form>
+    <p class="note">مرتبين بساعات الأسبوع ده (من السبت ${P ? esc(P.weekStart) : ''}).</p>${list}</section>`;
+}
+function profilePage() {
+  const v = S.ui.profile;
+  if (!v) return '<p class="loading">جاري التحميل…</p>';
+  if (v.error) return `<section class="card"><h2>مش موجود</h2><p>${esc(v.error)}</p><a class="btn" href="/people" data-link>رجوع للناس</a></section>`;
+  const run = v.running;
+  return `<section class="card"><h2>${esc(v.user.displayName)}</h2><p class="note">@${esc(v.user.username)}${v.isMe ? ' (ده ملفك)' : ''}</p>
+    <div class="callout public"><b>ملف عام</b>أي حد معاه اللينك يقدر يشوف الصفحة دي. اللي ظاهر هنا: الساعات والمواضيع والأيام والسجل والشخصية واللبس والأثاث والفلوس.</div>
+    ${run ? `<p class="note">🟢 بيذاكر دلوقتي: <strong>${esc(subjName(run.subject))}</strong></p>` : ''}
+    <div class="stats"><div class="stat"><b>${hoursText(v.allMs)}</b>إجمالي المذاكرة</div><div class="stat"><b>${ar(v.studiedDays)}</b>يوم ذاكره</div><div class="stat"><b>${hoursText(v.week.ms)}</b>الأسبوع ده</div><div class="stat"><b>${hoursText(v.todayMs)}</b>النهارده</div></div></section>
+  <section class="card"><h2>المواضيع</h2>${v.subjectsTotal.length ? v.subjectsTotal.map(s => row(subjName(s.name), '', hoursText(s.ms))).join('') : '<p class="note">لسه مفيش مواضيع.</p>'}</section>
+  <section class="card"><h2>الشخصية</h2><div class="preview">${avatar(v.equip, v.look, 120)}<div class="money"><span>معاه</span><b>${ar(v.balance)}</b><span>دولار</span></div></div>
+    <p class="note">${moneyLines(v)}</p>${petBlock(v)}
+    ${room(v.owned, v.equip, v.look)}
+    <p class="note">الأثاث اللي اشتراه: ${v.owned.filter(id => S.cat.furniture.some(f => f.id === id)).map(id => esc(S.cat.furniture.find(f => f.id === id).name)).join('، ') || 'لسه مفيش'}</p>
+    <p class="note">اللبس اللي اشتراه: ${v.owned.filter(id => clothById(id)).map(id => esc(clothById(id).name) + (v.equip[clothById(id).slot] === id ? ' (لابسه)' : '')).join('، ') || 'لسه مفيش'}</p></section>
+  <section class="card"><h2>السجل</h2>${logHtml(v)}</section>`;
+}
+function accountPage() {
+  const v = S.view, U = S.ui;
+  const link = `${location.origin}/u/${encodeURIComponent(v.user.username)}`;
+  return `<section class="card"><h2>حسابي</h2><p class="note">اسم المستخدم: <b dir="ltr">${esc(v.user.username)}</b></p>
+    <div class="callout public"><b>ملفك عام</b>أي حد يفتح اللينك ده يشوف مذاكرتك: <a href="/u/${encodeURIComponent(v.user.username)}" data-link dir="ltr">${esc(link)}</a><div class="actions"><button class="small" data-action="copylink" data-v="${esc(link)}">انسخ اللينك</button></div></div>
+    <form data-form="name"><label class="f" for="dn">الاسم اللي بيظهر للناس</label><input id="dn" type="text" name="displayName" maxlength="30" value="${esc(v.user.displayName)}"><div class="actions"><button class="primary" type="submit">احفظ الاسم</button></div></form></section>
+  <section class="card"><h2>نسخة احتياطية</h2><p class="note">بياناتك متخزنة على السيرفر وبتظهر على أي جهاز تدخل منه. دي نسخة إضافية على ملف، وبنفس شكل نسخة الصفحة القديمة، فتقدر ترجّع بيها بيانات الصفحة القديمة.</p>
+    <div class="actions"><a class="btn" href="/api/export" download="study-backup.json">نزّل نسخة احتياطية</a></div>
+    <p class="note">للاسترجاع: الصق النص هنا. الاسترجاع بيحط النسخة مكان بياناتك الحالية، وبياناتك الحالية بتتحفظ في السيرفر قبلها ومبتتمسحش.</p>
+    <textarea class="mono" rows="4" data-model="rs" placeholder="الصق النسخة الاحتياطية هنا" aria-label="الصق النسخة الاحتياطية">${esc(U.rs)}</textarea>
+    <div class="actions"><button class="${U.rsSure ? 'danger' : ''}" data-action="restore">${U.rsSure ? 'أكيد؟ ارجّع من النسخة' : 'رجّع من النسخة'}</button></div>
+    ${U.bkMsg ? `<p class="note" role="status">${esc(U.bkMsg)}</p>` : ''}</section>
+  <section class="card"><h2>تغيير الباسورد</h2><form data-form="pw"><label class="f" for="op">الباسورد الحالي</label><input id="op" class="ltr" type="password" name="oldPassword" autocomplete="current-password"><label class="f" for="np">الباسورد الجديد (٨ حروف على الأقل)</label><input id="np" class="ltr" type="password" name="newPassword" autocomplete="new-password"><div class="actions"><button type="submit">غيّر الباسورد</button></div></form></section>
+  <section class="card"><h2>كود الاسترجاع</h2><p class="note">لو نسيت الباسورد بتدخل بالكود ده. عمل كود جديد بيبطّل القديم.</p>${U.rcNew ? `<div class="money" style="margin:10px 0"><b dir="ltr" style="font-size:24px">${esc(U.rcNew)}</b></div><p class="note">احفظه دلوقتي، مش هيظهر تاني.</p>` : `<form data-form="rcnew"><label class="f" for="rcp">الباسورد</label><input id="rcp" class="ltr" type="password" name="password" autocomplete="current-password"><div class="actions"><button type="submit">اعمل كود جديد</button></div></form>`}</section>
+  <section class="card"><div class="actions"><button data-action="logout">اخرج</button></div></section>`;
+}
+
+
+// ----- groups -----
+const statusText = m => m.studying ? `🟢 بيذاكر دلوقتي${m.subject ? ': ' + m.subject : ''}` : 'مش بيذاكر دلوقتي';
+function membersHtml(ms) {
+  return ms.slice().sort((a, b) => (b.studying - a.studying) || (b.todayMs - a.todayMs)).map(m => `<a class="person" href="/u/${encodeURIComponent(m.username)}" data-link>${avatar(m.equip, m.look, 44)}<div class="main"><b>${esc(m.displayName)}</b><span class="note">${esc(statusText(m))}</span><span class="note">النهارده ${hoursText(m.todayMs)} · الأسبوع ${hoursText(m.weekMs)}</span></div></a>`).join('');
+}
+const tfmt = ms => new Date(ms).toLocaleString('ar-EG', { hour: '2-digit', minute: '2-digit', hour12: false, day: 'numeric', month: 'short', timeZone: S.view?.tz });
+function chatHtml(G) {
+  if (!G.msgs.length) return '<p class="note">لسه مفيش رسايل. ابدأ الكلام.</p>';
+  return (G.hasMore ? '<div class="actions"><button class="small" data-action="older">رسايل أقدم</button></div>' : '') + G.msgs.map(m => `<div class="msg${m.mine ? ' mine' : ''}"><div class="meta"><a href="/u/${encodeURIComponent(m.username)}" data-link>${esc(m.displayName)}</a> · ${esc(tfmt(m.at))}${m.deleted ? '' : (m.mine || G.info.group.isOwner) ? ` <button class="ghost small" data-action="delmsg" data-id="${m.id}">امسح</button>` : ''}</div><div class="body${m.deleted ? ' gone' : ''}">${m.deleted ? 'الرسالة دي اتمسحت' : esc(m.body)}</div></div>`).join('');
+}
+function groupsPage() {
+  const U = S.ui, L = U.groups;
+  return `<section class="card"><h2>الجروبات</h2><p class="note">اعمل جروب وادّي الكود لصحابك، أو ادخل جروب بالكود. جوه الجروب تشوفوا مين بيذاكر دلوقتي وساعات النهارده وتتكلموا في شات.</p>
+    ${L ? (L.length ? L.map(g => `<a class="person" href="/g/${g.id}" data-link><div class="main"><b>${esc(g.name)}${g.mine ? ' ⭐' : ''}</b><span class="note">${ar(g.members)} عضو · ${ar(g.studyingNow)} بيذاكروا دلوقتي${g.description ? ' · ' + esc(g.description) : ''}</span></div></a>`).join('') : '<p class="note">انت مش في أي جروب لسه.</p>') : '<p class="note">جاري التحميل…</p>'}</section>
+  <section class="card"><h2>جروب جديد</h2><form data-form="mkgroup"><label class="f" for="gn">اسم الجروب</label><input id="gn" type="text" name="name" maxlength="30" required><label class="f" for="gd">وصف (اختياري)</label><input id="gd" type="text" name="description" maxlength="200"><div class="actions"><button class="primary" type="submit">اعمل الجروب</button></div></form></section>
+  <section class="card"><h2>ادخل جروب</h2><form data-form="joingroup"><label class="f" for="gc">كود الجروب</label><input id="gc" class="ltr" type="text" name="code" autocapitalize="characters" maxlength="12" required><div class="actions"><button class="primary" type="submit">ادخل</button></div></form></section>`;
+}
+function joinPage() {
+  const J = S.ui.join;
+  if (!J) return '<p class="loading">جاري التحميل…</p>';
+  if (J.error) return `<section class="card"><h2>كود غلط</h2><p>${esc(J.error)}</p><a class="btn" href="/groups" data-link>الجروبات</a></section>`;
+  return `<section class="card"><h2>${esc(J.name)}</h2>${J.description ? `<p>${esc(J.description)}</p>` : ''}<p class="note">${ar(J.members)} عضو.</p>
+    <div class="callout public">لما تدخل الجروب، الأعضاء هيشوفوا لما تكون بتذاكر وساعاتك النهارده، وتقدر تكلمهم في الشات.</div>
+    <div class="actions">${J.already ? `<a class="btn primary" href="/g/${J.id}" data-link>انت عضو، افتح الجروب</a>` : '<button class="primary big" data-action="dojoin">ادخل الجروب</button>'}</div></section>`;
+}
+function groupPage() {
+  const G = S.ui.group;
+  if (!G || (!G.info && !G.error)) return '<p class="loading">جاري التحميل…</p>';
+  if (G.error) return `<section class="card"><h2>الجروب مش موجود</h2><p>${esc(G.error)}</p><a class="btn" href="/groups" data-link>الجروبات</a></section>`;
+  const g = G.info.group, link = `${location.origin}/join/${g.code}`;
+  const studying = G.info.members.filter(m => m.studying).length;
+  return `<section class="card"><h2>${esc(g.name)}</h2>${g.description ? `<p>${esc(g.description)}</p>` : ''}
+    <p class="note">${ar(G.info.members.length)} عضو · ${ar(studying)} بيذاكروا دلوقتي</p>
+    <div class="callout public"><b>كود الدخول: <span dir="ltr">${esc(g.code)}</span></b>أي حد معاه الكود أو اللينك يقدر يدخل الجروب. <span dir="ltr">${esc(link)}</span><div class="actions"><button class="small" data-action="copylink" data-v="${esc(link)}">انسخ لينك الدعوة</button>${g.isOwner ? '<button class="small" data-action="newcode">غيّر الكود</button>' : ''}</div></div></section>
+  <section class="card"><h2>الأعضاء</h2><div id="members">${membersHtml(G.info.members)}</div>
+    ${g.isOwner ? `<details><summary class="note">شيل عضو</summary>${G.info.members.filter(m => m.userId !== G.info.me).map(m => `<div class="row"><span>${esc(m.displayName)}</span><button class="small ghost" data-action="kick" data-id="${m.userId}">شيله</button></div>`).join('') || '<p class="note">مفيش حد تاني.</p>'}</details>` : ''}</section>
+  <section class="card"><h2>الشات</h2><div id="chatlist" class="chatlist" role="log" aria-live="polite">${chatHtml(G)}</div>
+    <form data-form="chat" class="chatform"><input type="text" name="body" maxlength="1000" autocomplete="off" placeholder="اكتب رسالة" aria-label="اكتب رسالة" required><button class="primary" type="submit">ابعت</button></form></section>
+  <section class="card"><div class="actions"><button data-action="leave">اخرج من الجروب</button></div></section>`;
+}
+async function loadGroup(id, keepMsgs) {
+  const U = S.ui;
+  const [info, ms] = await Promise.all([api('GET', `/api/groups/${id}`), keepMsgs ? null : api('GET', `/api/groups/${id}/messages`)]);
+  if (!U.group || U.group.id !== id) return;
+  U.group.info = info;
+  if (ms) { U.group.msgs = ms.messages; U.group.hasMore = ms.hasMore; }
+}
+let pollBusy = false;
+async function pollGroup() {
+  const G = S.ui.group;
+  if (S.route?.name !== 'group' || !G || G.error || !G.info || document.hidden || pollBusy) return;
+  pollBusy = true;
+  try {
+    const last = G.msgs.length ? G.msgs[G.msgs.length - 1].id : 0;
+    const [info, nm] = await Promise.all([api('GET', `/api/groups/${G.id}`), api('GET', `/api/groups/${G.id}/messages?after=${last}`)]);
+    if (S.ui.group !== G) return;
+    G.info = info;
+    // refresh the text of messages that may have been deleted lately
+    const mem = document.getElementById('members'); if (mem) mem.innerHTML = membersHtml(info.members);
+    if (nm.messages.length) { G.msgs.push(...nm.messages); drawChat(true); }
+  } catch (e) { if (e.status === 404) { S.ui.group = { id: G.id, error: e.message }; render(); } } finally { pollBusy = false; }
+}
+function drawChat(stick) {
+  const el = document.getElementById('chatlist'); if (!el) return;
+  const atBottom = stick ? true : (el.scrollHeight - el.scrollTop - el.clientHeight < 40);
+  el.innerHTML = chatHtml(S.ui.group);
+  if (atBottom) el.scrollTop = el.scrollHeight;
+}
+setInterval(pollGroup, 4000);
+
+// ---------- rendering and live updates ----------
+function pageFor(route) {
+  const v = S.view;
+  if (route.name === 'profile') return [profilePage(), null];
+  if (route.name === 'people') return [peoplePage(), '/people'];
+  if (route.name === 'join' && !v) return [null, '/'];
+  if (route.name === 'join') return [joinPage(), '/groups'];
+  if (route.name === 'groups' && v) return [groupsPage(), '/groups'];
+  if (route.name === 'group' && v) return [groupPage(), '/groups'];
+  if (!v) return [null, '/'];
+  if (route.name === 'character') return [characterPage(), '/character'];
+  if (route.name === 'log') return [logPage(), '/log'];
+  if (route.name === 'account') return [accountPage(), '/account'];
+  return [studyPage(), '/'];
+}
+function render() {
+  if (S.ui.recovery) { $app.innerHTML = recoveryScreen(); window.scrollTo(0, 0); return; }
+  const route = S.route;
+  const [inner, active] = pageFor(route);
+  const y = window.scrollY;
+  if (inner === null) $app.innerHTML = authPage();
+  else $app.innerHTML = shell(inner, active || (route.name === 'profile' ? '/people' : '/'));
+  window.scrollTo(0, y);
+  updateLive();
+}
+function nowServer() { return S.view.now + (Date.now() - S.t0); }
+let refetching = false;
+function updateLive() {
+  const v = S.view;
+  if (!v) return;
+  const el = Date.now() - S.t0;
+  const run = !!v.running;
+  const todayMs = v.todayMs + (run ? el : 0);
+  const bal = v.balance + (run ? Math.floor(todayMs / 60000) - Math.floor(v.todayMs / 60000) : 0);
+  document.querySelectorAll('.js-balance').forEach(n => { n.textContent = ar(bal); });
+  const c = document.getElementById('clock');
+  if (c) {
+    c.textContent = clock(todayMs);
+    const tgt = v.target * 3600000;
+    document.getElementById('dbar').style.width = Math.min(100, Math.round(todayMs / tgt * 100)) + '%';
+    const rem = Math.max(0, tgt - todayMs);
+    document.getElementById('dnote').textContent = rem === 0 ? `خلصت هدفك (${ar(v.target)} ساعة). برافو.` : `هدفك ${ar(v.target)} ساعة، فاضل ${hoursText(rem)}.`;
+    const wms = v.week.ms + (run ? el : 0);
+    const wp = Math.min(100, Math.round(wms / (v.wtarget * 3600000) * 100));
+    document.getElementById('wpct').textContent = ar(wp) + '٪';
+    document.getElementById('wtxt').textContent = `${hoursText(wms)} من ${ar(v.wtarget)} ساعة`;
+    document.getElementById('wbar').style.width = wp + '%';
+  }
+  if (nowServer() >= v.nextBoundary && !refetching) { refetching = true; refresh().finally(() => { refetching = false; }); }
+}
+async function refresh(full) {
+  try {
+    const r = await api('GET', '/api/me');
+    setView(r.view);
+    if (full) render(); else updateLive();
+  } catch (e) { if (e.status === 401) { S.view = null; render(); } }
+}
+setInterval(updateLive, 1000);
+setInterval(() => { if (S.view?.running && !document.hidden) refresh(false); }, 30000);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && S.view && !document.activeElement?.matches?.('input,textarea')) refresh(true);
+});
+
+// ---------- routing ----------
+function parseRoute(p) {
+  if (p === '/character') return { name: 'character' };
+  if (p === '/log') return { name: 'log' };
+  if (p === '/people') return { name: 'people' };
+  if (p === '/account') return { name: 'account' };
+  if (p === '/groups') return { name: 'groups' };
+  let gm = p.match(/^\/g\/(\d+)$/); if (gm) return { name: 'group', id: Number(gm[1]) };
+  gm = p.match(/^\/join\/([A-Za-z0-9]+)$/); if (gm) return { name: 'join', code: gm[1].toUpperCase() };
+  const m = p.match(/^\/u\/([^/]+)$/);
+  if (m) return { name: 'profile', user: decodeURIComponent(m[1]) };
+  return { name: 'study' };
+}
+async function go(path, push = true) {
+  if (push && location.pathname !== path) history.pushState({}, '', path);
+  S.route = parseRoute(location.pathname);
+  S.ui.err = '';
+  window.scrollTo(0, 0);
+  if (S.route.name === 'people') {
+    S.ui.people = null; render();
+    try { S.ui.people = await api('GET', '/api/people' + (S.ui.q ? `?q=${encodeURIComponent(S.ui.q)}` : '')); } catch (e) { toast(e.message, true); }
+    if (S.route.name === 'people') render();
+    return;
+  }
+  if (S.route.name === 'profile') {
+    S.ui.profile = null; render();
+    try { S.ui.profile = (await api('GET', `/api/profile/${encodeURIComponent(S.route.user)}`)).view; } catch (e) { S.ui.profile = { error: e.message }; }
+    if (S.route.name === 'profile') render();
+    return;
+  }
+  if (S.route.name === 'groups' && S.view) {
+    S.ui.groups = null; render();
+    try { S.ui.groups = (await api('GET', '/api/groups')).groups; } catch (e) { toast(e.message, true); }
+    if (S.route.name === 'groups') render();
+    return;
+  }
+  if (S.route.name === 'join' && S.view) {
+    S.ui.join = null; render();
+    try { S.ui.join = await api('GET', `/api/groups/preview/${encodeURIComponent(S.route.code)}`); } catch (e) { S.ui.join = { error: e.message }; }
+    if (S.route.name === 'join') render();
+    return;
+  }
+  if (S.route.name === 'group' && S.view) {
+    const id = S.route.id;
+    S.ui.group = { id, info: null, msgs: [], hasMore: false }; render();
+    try { await loadGroup(id); } catch (e) { S.ui.group = { id, error: e.message }; }
+    if (S.route.name === 'group') { render(); const el = document.getElementById('chatlist'); if (el) el.scrollTop = el.scrollHeight; }
+    return;
+  }
+  if (S.view) refresh(false).finally(render); else render();
+}
+window.addEventListener('popstate', () => go(location.pathname, false));
+
+// ---------- events ----------
+const num = v => Math.max(0, Math.floor(Number(String(v).replace(/[٠-٩]/g, c => String('٠١٢٣٤٥٦٧٨٩'.indexOf(c))).replace(/[^0-9]/g, '')) || 0));
+document.addEventListener('input', e => {
+  const m = e.target.dataset?.model;
+  if (m) S.ui[m] = e.target.value;
+  if (m === 'rs') S.ui.rsSure = false;
+});
+let searchT;
+document.addEventListener('input', e => {
+  if (e.target.dataset?.model === 'q') {
+    clearTimeout(searchT);
+    searchT = setTimeout(async () => {
+      try { S.ui.people = await api('GET', `/api/people?q=${encodeURIComponent(S.ui.q)}`); } catch {}
+      const f = document.getElementById('q'); const pos = f?.selectionStart;
+      if (S.route.name === 'people') { render(); const g = document.getElementById('q'); if (g) { g.focus(); g.setSelectionRange(pos, pos); } }
+    }, 300);
+  }
+});
+document.addEventListener('submit', async e => {
+  const f = e.target.dataset?.form;
+  if (!f) return;
+  e.preventDefault();
+  const fd = Object.fromEntries(new FormData(e.target));
+  if (f === 'auth') {
+    const reg = S.ui.authMode === 'register';
+    try {
+      const ar_ = await api('POST', reg ? '/api/register' : '/api/login', { ...fd, tz: Intl.DateTimeFormat().resolvedOptions().timeZone });
+      S.ui.err = '';
+      if (ar_.recoveryCode) S.ui.recovery = ar_.recoveryCode;
+      const r = await api('GET', '/api/me'); setView(r.view);
+      if (S.ui.recovery) return render();
+      go(S.route.name === 'join' ? location.pathname : '/');
+    } catch (err) { S.ui.err = err.message; render(); }
+  } else if (f === 'name') { act('/api/account', { displayName: fd.displayName }); }
+  else if (f === 'pw') {
+    try { await api('POST', '/api/account/password', fd); toast('اتغير الباسورد.'); e.target.reset(); } catch (err) { toast(err.message, true); }
+  } else if (f === 'search') { /* handled by input */ }
+  else if (f === 'recover') {
+    try { const r = await api('POST', '/api/recover', fd); S.ui.recovery = r.recoveryCode; S.ui.forgot = false; setView((await api('GET', '/api/me')).view); render(); } catch (err) { S.ui.err = err.message; render(); }
+  }
+  else if (f === 'rcnew') {
+    try { const r = await api('POST', '/api/account/recovery-code', fd); S.ui.rcNew = r.recoveryCode; e.target.reset(); render(); } catch (err) { toast(err.message, true); }
+  }
+  else if (f === 'mkgroup') { try { const r = await api('POST', '/api/groups', fd); go(`/g/${r.id}`); } catch (err) { toast(err.message, true); } }
+  else if (f === 'joingroup') { try { const r = await api('POST', '/api/groups/join', fd); go(`/g/${r.id}`); } catch (err) { toast(err.message, true); } }
+  else if (f === 'chat') {
+    const G = S.ui.group; const input = e.target.elements.body; const body = input.value;
+    if (!body.trim() || !G) return;
+    input.disabled = true;
+    try { const r = await api('POST', `/api/groups/${G.id}/messages`, { body }); G.msgs.push(r.message); input.value = ''; drawChat(true); } catch (err) { toast(err.message, true); }
+    input.disabled = false; input.focus();
+  }
+});
+document.addEventListener('click', async e => {
+  const link = e.target.closest('a[data-link]');
+  if (link && !e.metaKey && !e.ctrlKey) { e.preventDefault(); go(link.getAttribute('href')); return; }
+  const b = e.target.closest('[data-action]');
+  if (!b) return;
+  const a = b.dataset.action, d = b.dataset, U = S.ui, v = S.view;
+  switch (a) {
+    case 'authmode': U.authMode = d.v; U.err = ''; return render();
+    case 'logview': U.logView = d.v; return render();
+    case 'slot': U.slot = d.v; return render();
+    case 'ask': U.ask = true; return render();
+    case 'cancelask': U.ask = false; U.draft = ''; return render();
+    case 'start': { const subject = d.with ? U.draft : ''; U.ask = false; U.draft = ''; return void act('/api/timer/start', { subject }); }
+    case 'stop': return void act('/api/timer/stop');
+    case 'target': return void act('/api/targets', { target: v.target + Number(d.d) });
+    case 'wtarget': return void act('/api/targets', { wtarget: v.wtarget + Number(d.d) });
+    case 'look': return void act('/api/look', { look: { [d.k]: d.k === 'glasses' ? d.v === 'yes' : d.v } });
+    case 'buy': return void act('/api/buy', { id: d.id });
+    case 'equip': return void act('/api/equip', { id: d.id });
+    case 'feed': return void act('/api/feed', { id: d.id });
+    case 'mopen': U.manualOpen = true; return render();
+    case 'mclose': U.manualOpen = false; U.edit = null; U.mH = U.mM = U.mSubj = ''; return render();
+    case 'mday': U.mDay = d.v; return render();
+    case 'msave': {
+      const hours = num(U.mH), minutes = num(U.mM);
+      const body = { hours, minutes, subject: U.mSubj };
+      if (U.edit) { const id = U.edit.id; const r = await act(`/api/manual/${id}/edit`, body); if (r) { U.edit = null; U.mH = U.mM = U.mSubj = ''; render(); } return; }
+      const r = await act('/api/manual', { ...body, dayOffset: Number(U.mDay) });
+      if (r) { U.mH = U.mM = U.mSubj = ''; render(); }
+      return;
+    }
+    case 'medit': { const m = v.manual.find(x => String(x.id) === d.id); if (!m) return; const mins = Math.round(m.ms / 60000); U.manualOpen = true; U.edit = { id: m.id, day: m.day }; U.mH = String(Math.floor(mins / 60)); U.mM = String(mins % 60); U.mSubj = m.subject; U.del = ''; render(); window.scrollTo(0, document.body.scrollHeight / 3); return; }
+    case 'mdel': if (U.del !== d.id) { U.del = d.id; return render(); } U.del = ''; return void act(`/api/manual/${d.id}/delete`);
+    case 'copylink': try { await navigator.clipboard.writeText(d.v); toast('اتنسخ اللينك.'); } catch { toast(d.v); } return;
+    case 'restore': {
+      let backup;
+      try { backup = JSON.parse(U.rs.trim()); } catch { U.bkMsg = 'النص ده مش نسخة احتياطية صح. الصقه كله من غير ما تغير فيه حاجة.'; U.rsSure = false; return render(); }
+      if (!U.rsSure) { U.rsSure = true; U.bkMsg = 'هتحط النسخة مكان بياناتك الحالية (بياناتك الحالية بتتحفظ في السيرفر). لو متأكد دوس تاني.'; return render(); }
+      U.rsSure = false;
+      const r = await act('/api/import', { backup });
+      U.bkMsg = r ? 'اترجعت البيانات من النسخة الاحتياطية.' : ''; if (r) U.rs = ''; return render();
+    }
+    case 'dojoin': try { const r = await api('POST', '/api/groups/join', { code: S.route.code }); go(`/g/${r.id}`); } catch (err) { toast(err.message, true); } return;
+    case 'older': { const G = U.group; try { const r = await api('GET', `/api/groups/${G.id}/messages?before=${G.msgs[0].id}`); G.msgs = [...r.messages, ...G.msgs]; G.hasMore = r.hasMore; drawChat(false); } catch (err) { toast(err.message, true); } return; }
+    case 'delmsg': { const G = U.group; try { await api('POST', `/api/groups/${G.id}/messages/${d.id}/delete`, {}); const m = G.msgs.find(x => String(x.id) === d.id); if (m) { m.deleted = true; m.body = ''; } drawChat(false); } catch (err) { toast(err.message, true); } return; }
+    case 'leave': { if (!confirm('تخرج من الجروب؟')) return; try { await api('POST', `/api/groups/${U.group.id}/leave`, {}); go('/groups'); } catch (err) { toast(err.message, true); } return; }
+    case 'kick': { if (!confirm('تشيل العضو ده من الجروب؟')) return; try { await api('POST', `/api/groups/${U.group.id}/kick`, { userId: Number(d.id) }); await loadGroup(U.group.id, true); render(); } catch (err) { toast(err.message, true); } return; }
+    case 'newcode': { if (!confirm('الكود القديم هيبطل يشتغل. تكمل؟')) return; try { await api('POST', `/api/groups/${U.group.id}/code`, {}); await loadGroup(U.group.id, true); render(); toast('اتغير الكود.'); } catch (err) { toast(err.message, true); } return; }
+    case 'forgot': e.preventDefault(); U.forgot = true; U.err = ''; return render();
+    case 'noforgot': U.forgot = false; U.err = ''; return render();
+    case 'copyrc': try { await navigator.clipboard.writeText(U.recovery); toast('اتنسخ الكود.'); } catch { toast(U.recovery); } return;
+    case 'rcdone': U.recovery = null; go(S.route.name === 'join' ? location.pathname : '/'); return;
+    case 'logout': await api('POST', '/api/logout', {}); S.view = null; Object.assign(S.ui, { ask: false, manualOpen: false }); return go('/');
+  }
+});
+
+// ---------- boot ----------
+(async () => {
+  try { S.cat = await api('GET', '/api/catalog'); } catch { $app.innerHTML = '<p class="loading">مش قادر يتصل بالسيرفر. جرب تاني.</p>'; return; }
+  try { setView((await api('GET', '/api/me')).view); } catch { S.view = null; }
+  go(location.pathname, false);
+})();
