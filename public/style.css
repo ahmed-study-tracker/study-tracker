@@ -116,3 +116,15 @@ a { color:#67e8f9; }
 .dua { position:fixed; bottom:76px; left:50%; transform:translateX(-50%); width:min(92%,420px); z-index:30; box-sizing:border-box; padding:14px 16px; border-radius:16px; text-align:center; line-height:1.9; font-size:16px; color:#e8f0ff; background:rgba(14,21,39,.96); border:1px solid #22d3ee; box-shadow:0 0 28px rgba(34,211,238,.45), 0 12px 40px rgba(0,0,0,.5); animation: duain .35s ease-out, duaout .8s ease-in 19.2s forwards; }
 @keyframes duain { from { opacity:0; transform:translate(-50%,12px); } to { opacity:1; transform:translate(-50%,0); } }
 @keyframes duaout { to { opacity:0; } }
+
+
+/* profile photos */
+.pimg { border-radius:50%; object-fit:cover; flex:none; background:var(--page); border:1px solid #2a3a66; box-shadow:0 0 12px rgba(34,211,238,.25); }
+.pimg.tiny { width:22px; height:22px; vertical-align:middle; margin-inline-end:6px; box-shadow:none; }
+.pimg.ph { display:flex; align-items:center; justify-content:center; width:96px; height:96px; font-size:36px; }
+.bigpic { display:flex; justify-content:center; margin-bottom:8px; } .bigpic .pimg { width:110px; height:110px; }
+.photobox { display:flex; gap:14px; align-items:center; margin:12px 0; padding:12px; border:1px solid #223056; border-radius:14px; }
+.photobox .pimg { width:96px; height:96px; }
+.photobox .note { margin:4px 0; }
+.vh { position:absolute; width:1px; height:1px; opacity:0; overflow:hidden; }
+.person img.pimg { width:44px; height:44px; }
