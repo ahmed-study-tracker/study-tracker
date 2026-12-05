@@ -100,6 +100,7 @@ function character(equip, look) {
   if (head?.design === 'beanie') s += `<path d="M8.5 11 C8.5 -2 31.5 -2 31.5 11Z" fill="${head.color}" stroke="${INK}" stroke-width="1"/><rect x="8" y="9" width="24" height="4" rx="2" fill="${head.color}" stroke="${INK}" stroke-width="1"/><circle cx="20" cy="-0.5" r="2.4" fill="#fff" stroke="${INK}" stroke-width="0.8"/>`;
   return s + '</g>';
 }
+const pic = (p, w = 44) => p.photoV ? `<img class="pimg" src="/api/photo/${encodeURIComponent(p.username)}?v=${p.photoV}" alt="" width="${w}" height="${w}" style="width:${w}px;height:${w}px">` : avatar(p.equip, p.look, w);
 const avatar = (equip, look, w = 120) => `<svg viewBox="-8 -8 56 76" role="img" aria-label="شكل الشخصية" style="width:${w}px;height:auto">${character(equip, look)}</svg>`;
 const clothPreview = (c, look) => `<svg viewBox="-6 -6 52 70" role="img" aria-label="${esc(c.name)}" style="width:100%;max-width:92px;height:auto;display:block;margin:0 auto">${character({ [c.slot]: c.id }, look)}</svg>`;
 function room(owned, equip, look) {
@@ -231,7 +232,7 @@ function characterPage() {
 function logPage() { return `<section class="card"><h2>السجل</h2>${logHtml(S.view)}</section>`; }
 function peoplePage() {
   const U = S.ui, P = U.people;
-  const list = P ? (P.people.length ? P.people.map(p => `<a class="person" href="/u/${encodeURIComponent(p.username)}" data-link>${avatar(p.equip, p.look, 44)}<div class="main"><b>${esc(p.displayName)}${p.running ? ' 🟢' : ''}</b><span class="note">@${esc(p.username)} · الأسبوع ده ${hoursText(p.weekMs)} · الإجمالي ${hoursText(p.totalMs)} · ${ar(p.studiedDays)} يوم</span></div></a>`).join('') : '<p class="note">مفيش حد بالاسم ده.</p>') : '<p class="note">جاري التحميل…</p>';
+  const list = P ? (P.people.length ? P.people.map(p => `<a class="person" href="/u/${encodeURIComponent(p.username)}" data-link>${pic(p, 44)}<div class="main"><b>${esc(p.displayName)}${p.running ? ' 🟢' : ''}</b><span class="note">@${esc(p.username)} · الأسبوع ده ${hoursText(p.weekMs)} · الإجمالي ${hoursText(p.totalMs)} · ${ar(p.studiedDays)} يوم</span></div></a>`).join('') : '<p class="note">مفيش حد بالاسم ده.</p>') : '<p class="note">جاري التحميل…</p>';
   return `<section class="card"><h2>الناس</h2><div class="callout public">كل الملفات عامة: أي حد يقدر يشوف ساعات مذاكرتك ومواضيعك وأيامك وسجلك وشخصيتك وفلوسك.</div>
     <form data-form="search"><label class="f" for="q">دوّر على حد</label><input id="q" type="search" data-model="q" value="${esc(U.q)}" placeholder="الاسم أو اسم المستخدم"></form>
     <p class="note">مرتبين بساعات الأسبوع ده (من السبت ${P ? esc(P.weekStart) : ''}).</p>${list}</section>`;
@@ -241,7 +242,7 @@ function profilePage() {
   if (!v) return '<p class="loading">جاري التحميل…</p>';
   if (v.error) return `<section class="card"><h2>مش موجود</h2><p>${esc(v.error)}</p><a class="btn" href="/people" data-link>رجوع للناس</a></section>`;
   const run = v.running;
-  return `<section class="card"><h2>${esc(v.user.displayName)}</h2><p class="note">@${esc(v.user.username)}${v.isMe ? ' (ده ملفك)' : ''}</p>
+  return `<section class="card">${v.user.photoV ? `<div class="bigpic"><img class="pimg" src="/api/photo/${encodeURIComponent(v.user.username)}?v=${v.user.photoV}" alt="" width="110" height="110"></div>` : ''}<h2>${esc(v.user.displayName)}</h2><p class="note">@${esc(v.user.username)}${v.isMe ? ' (ده ملفك)' : ''}</p>
     <div class="callout public"><b>ملف عام</b>أي حد معاه اللينك يقدر يشوف الصفحة دي. اللي ظاهر هنا: الساعات والمواضيع والأيام والسجل والشخصية واللبس والأثاث والفلوس.</div>
     ${run ? `<p class="note">🟢 بيذاكر دلوقتي: <strong>${esc(subjName(run.subject))}</strong></p>` : ''}
     <div class="stats"><div class="stat"><b>${hoursText(v.allMs)}</b>إجمالي المذاكرة</div><div class="stat"><b>${ar(v.studiedDays)}</b>يوم ذاكره</div><div class="stat"><b>${hoursText(v.week.ms)}</b>الأسبوع ده</div><div class="stat"><b>${hoursText(v.todayMs)}</b>النهارده</div></div></section>
@@ -258,6 +259,7 @@ function accountPage() {
   const link = `${location.origin}/u/${encodeURIComponent(v.user.username)}`;
   return `<section class="card"><h2>حسابي</h2><p class="note">اسم المستخدم: <b dir="ltr">${esc(v.user.username)}</b></p>
     <div class="callout public"><b>ملفك عام</b>أي حد يفتح اللينك ده يشوف مذاكرتك: <a href="/u/${encodeURIComponent(v.user.username)}" data-link dir="ltr">${esc(link)}</a><div class="actions"><button class="small" data-action="copylink" data-v="${esc(link)}">انسخ اللينك</button></div></div>
+    <div class="photobox">${v.user.photoV ? `<img class="pimg" src="/api/photo/${encodeURIComponent(v.user.username)}?v=${v.user.photoV}" alt="صورتك" width="96" height="96">` : '<div class="pimg ph" aria-hidden="true">📷</div>'}<div><b>صورة البروفايل</b><p class="note">بتظهر لكل الناس: في ملفك، وقايمة الناس، والجروبات والشات.</p><div class="actions"><label class="btn small" for="photo-file">${v.user.photoV ? 'غيّر الصورة' : 'اختار صورة'}</label><input id="photo-file" class="vh" type="file" accept="image/*" data-photo="1">${v.user.photoV ? '<button class="small ghost" data-action="rmphoto">شيل الصورة</button>' : ''}</div></div></div>
     <form data-form="name"><label class="f" for="dn">الاسم اللي بيظهر للناس</label><input id="dn" type="text" name="displayName" maxlength="30" value="${esc(v.user.displayName)}"><div class="actions"><button class="primary" type="submit">احفظ الاسم</button></div></form></section>
   <section class="card"><h2>نسخة احتياطية</h2><p class="note">بياناتك متخزنة على السيرفر وبتظهر على أي جهاز تدخل منه. دي نسخة إضافية على ملف، وبنفس شكل نسخة الصفحة القديمة، فتقدر ترجّع بيها بيانات الصفحة القديمة.</p>
     <div class="actions"><a class="btn" href="/api/export" download="study-backup.json">نزّل نسخة احتياطية</a></div>
@@ -274,12 +276,12 @@ function accountPage() {
 // ----- groups -----
 const statusText = m => m.studying ? `🟢 بيذاكر دلوقتي${m.subject ? ': ' + m.subject : ''}` : 'مش بيذاكر دلوقتي';
 function membersHtml(ms) {
-  return ms.slice().sort((a, b) => (b.studying - a.studying) || (b.todayMs - a.todayMs)).map(m => `<a class="person" href="/u/${encodeURIComponent(m.username)}" data-link>${avatar(m.equip, m.look, 44)}<div class="main"><b>${esc(m.displayName)}</b><span class="note">${esc(statusText(m))}</span><span class="note">النهارده ${hoursText(m.todayMs)} · الأسبوع ${hoursText(m.weekMs)}</span></div></a>`).join('');
+  return ms.slice().sort((a, b) => (b.studying - a.studying) || (b.todayMs - a.todayMs)).map(m => `<a class="person" href="/u/${encodeURIComponent(m.username)}" data-link>${pic(m, 44)}<div class="main"><b>${esc(m.displayName)}</b><span class="note">${esc(statusText(m))}</span><span class="note">النهارده ${hoursText(m.todayMs)} · الأسبوع ${hoursText(m.weekMs)}</span></div></a>`).join('');
 }
 const tfmt = ms => new Date(ms).toLocaleString('ar-EG', { hour: '2-digit', minute: '2-digit', hour12: false, day: 'numeric', month: 'short', timeZone: S.view?.tz });
 function chatHtml(G) {
   if (!G.msgs.length) return '<p class="note">لسه مفيش رسايل. ابدأ الكلام.</p>';
-  return (G.hasMore ? '<div class="actions"><button class="small" data-action="older">رسايل أقدم</button></div>' : '') + G.msgs.map(m => `<div class="msg${m.mine ? ' mine' : ''}"><div class="meta"><a href="/u/${encodeURIComponent(m.username)}" data-link>${esc(m.displayName)}</a> · ${esc(tfmt(m.at))}${m.deleted ? '' : (m.mine || G.info.group.isOwner) ? ` <button class="ghost small" data-action="delmsg" data-id="${m.id}">امسح</button>` : ''}</div><div class="body${m.deleted ? ' gone' : ''}">${m.deleted ? 'الرسالة دي اتمسحت' : esc(m.body)}</div></div>`).join('');
+  return (G.hasMore ? '<div class="actions"><button class="small" data-action="older">رسايل أقدم</button></div>' : '') + G.msgs.map(m => `<div class="msg${m.mine ? ' mine' : ''}"><div class="meta">${m.photoV ? `<img class="pimg tiny" src="/api/photo/${encodeURIComponent(m.username)}?v=${m.photoV}" alt="" width="22" height="22">` : ''}<a href="/u/${encodeURIComponent(m.username)}" data-link>${esc(m.displayName)}</a> · ${esc(tfmt(m.at))}${m.deleted ? '' : (m.mine || G.info.group.isOwner) ? ` <button class="ghost small" data-action="delmsg" data-id="${m.id}">امسح</button>` : ''}</div><div class="body${m.deleted ? ' gone' : ''}">${m.deleted ? 'الرسالة دي اتمسحت' : esc(m.body)}</div></div>`).join('');
 }
 function groupsPage() {
   const U = S.ui, L = U.groups;
@@ -522,6 +524,7 @@ document.addEventListener('click', async e => {
     case 'slot': U.slot = d.v; return render();
     case 'ask': U.ask = true; return render();
     case 'cancelask': U.ask = false; U.draft = ''; return render();
+    case 'rmphoto': return void act('/api/account/photo', { photo: null });
     case 'start': { const subject = d.with ? U.draft : ''; U.ask = false; U.draft = ''; showDua(); return void act('/api/timer/start', { subject }); }
     case 'stop': return void act('/api/timer/stop');
     case 'target': return void act('/api/targets', { target: v.target + Number(d.d) });
@@ -572,3 +575,29 @@ document.addEventListener('click', async e => {
   try { setView((await api('GET', '/api/me')).view); } catch { S.view = null; }
   go(location.pathname, false);
 })();
+
+
+// ----- profile photo: shrink in the browser, send a small JPEG -----
+async function shrinkPhoto(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('x')); i.src = url; });
+    const N = 256, side = Math.min(img.naturalWidth, img.naturalHeight);
+    if (!side) throw new Error('x');
+    const c = document.createElement('canvas'); c.width = N; c.height = N;
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, N, N);
+    g.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, N, N);
+    for (const q of [0.85, 0.7, 0.55]) { const d = c.toDataURL('image/jpeg', q); if (d.length < 110000) return d; }
+    throw new Error('big');
+  } finally { URL.revokeObjectURL(url); }
+}
+document.addEventListener('change', async e => {
+  if (!e.target.dataset?.photo) return;
+  const file = e.target.files && e.target.files[0]; e.target.value = '';
+  if (!file) return;
+  if (!/^image\//.test(file.type)) return toast('الملف ده مش صورة. اختار صورة JPG أو PNG.', true);
+  if (file.size > 15 * 1024 * 1024) return toast('الصورة كبيرة أوي (أكتر من ١٥ ميجا). اختار صورة أصغر.', true);
+  let data;
+  try { data = await shrinkPhoto(file); } catch { return toast('معرفتش أقرأ الصورة دي. جرّب صورة تانية.', true); }
+  await act('/api/account/photo', { photo: data });
+});
