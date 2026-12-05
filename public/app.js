@@ -23,6 +23,14 @@ async function api(method, url, body) {
   if (!r.ok) { const e = new Error(j.error || 'حصلت مشكلة. جرب تاني.'); e.status = r.status; throw e; }
   return j;
 }
+let duaT;
+function showDua() {
+  document.querySelector('.dua')?.remove(); clearTimeout(duaT);
+  const t = document.createElement('div'); t.className = 'dua'; t.setAttribute('role', 'status');
+  t.textContent = 'اللهم إني أسألك فهم النبيين، وحفظ المرسلين، والملائكة المقربين، اللهم اجعل ألسنتنا عامرة بذكرك، وقلوبنا بخشيتك، وأسرارنا بطاعتك، إنك على كل شيء قدير';
+  t.addEventListener('click', () => { t.remove(); clearTimeout(duaT); });
+  document.body.appendChild(t); duaT = setTimeout(() => t.remove(), 20000);
+}
 let toastT;
 function toast(msg, err) {
   document.querySelector('.toast')?.remove();
@@ -514,7 +522,7 @@ document.addEventListener('click', async e => {
     case 'slot': U.slot = d.v; return render();
     case 'ask': U.ask = true; return render();
     case 'cancelask': U.ask = false; U.draft = ''; return render();
-    case 'start': { const subject = d.with ? U.draft : ''; U.ask = false; U.draft = ''; return void act('/api/timer/start', { subject }); }
+    case 'start': { const subject = d.with ? U.draft : ''; U.ask = false; U.draft = ''; showDua(); return void act('/api/timer/start', { subject }); }
     case 'stop': return void act('/api/timer/stop');
     case 'target': return void act('/api/targets', { target: v.target + Number(d.d) });
     case 'wtarget': return void act('/api/targets', { wtarget: v.wtarget + Number(d.d) });
