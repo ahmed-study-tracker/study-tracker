@@ -1,4 +1,5 @@
 import express from 'express';
+import ICONS from './icons.js';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -696,6 +697,26 @@ export async function createApp(db) {
   }));
 
   // ----- static -----
+  const iconBufs = Object.fromEntries(Object.entries(ICONS).map(([k, v]) => [k, Buffer.from(v, 'base64')]));
+  app.get('/manifest.webmanifest', (req, res) => {
+    res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(JSON.stringify({
+      name: 'عداد المذاكرة', short_name: 'المذاكرة', lang: 'ar', dir: 'rtl',
+      id: '/', start_url: '/', scope: '/', display: 'standalone',
+      background_color: '#070b16', theme_color: '#070b16',
+      icons: [
+        { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+        { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+        { src: '/icons/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' }
+      ]
+    }));
+  });
+  app.get(['/icons/:name', '/apple-touch-icon.png'], (req, res) => {
+    const buf = iconBufs[req.params.name || 'apple-touch-icon.png'];
+    if (!buf) return res.status(404).end();
+    res.setHeader('Content-Type', 'image/png'); res.setHeader('Cache-Control', 'public, max-age=86400'); res.send(buf);
+  });
   app.use(express.static(path.join(__dirname, 'public'), { maxAge: PROD ? '5m' : 0, index: false }));
   // ----- friends and private one-to-one chat (friends only, never public) -----
   const friendRow = async (a, b) => (await db.query('SELECT id, requester_id, addressee_id, status FROM friendships WHERE (requester_id = $1 AND addressee_id = $2) OR (requester_id = $2 AND addressee_id = $1)', [a, b]))[0];
