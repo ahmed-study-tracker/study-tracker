@@ -149,10 +149,15 @@ test('public profiles and isolation', async () => {
   assert.equal(typeof v.balance, 'number');
   assert.equal(v.manual, undefined); assert.equal(v.todaySessions, undefined);
   assert.ok(!JSON.stringify(r.json).includes('pw_hash'));
-  r = await anon.get('/api/people');
-  const names = r.json.people.map(p => p.username);
+  assert.equal((await anon.get('/api/people')).status, 404);
+  assert.equal((await anon.get('/api/search?q=pub')).status, 401);
+  r = await a.get('/api/search?q=PUB');
+  const names = r.json.results.map(p => p.username);
   assert.ok(names.includes('pub1') && names.includes('pub2'));
-  assert.equal(r.json.people[0].username, 'pub1');
+  assert.equal((await a.get('/api/search?q=pub1')).json.results[0].username, 'pub1');
+  assert.deepEqual((await a.get('/api/search')).json.results, []);
+  assert.deepEqual((await a.get('/api/search?q=p')).json.results, []);
+  assert.deepEqual((await a.get('/api/search?q=%25')).json.results, []);
   assert.ok(!JSON.stringify(r.json).includes('hash'));
   // b's data is not a's
   assert.equal((await b.get('/api/me')).json.view.earned, 0);
@@ -269,3 +274,139 @@ test('rate limit on login and security headers', async () => {
 });
 
 test.after(() => { server.close(); });
+
+test('public studying-now status, with a cap for forgotten timers', async () => {
+  const a = await reg('liveuser'); const v = new Client();
+  await a.post('/api/timer/start', { subject: 'Anatomy' });
+  const v2 = await reg('livevwr');
+  const p1 = (await v2.get('/api/search?q=liveuser')).json;
+  const me = p1.results.find(x => x.username === 'liveuser');
+  assert.equal(me.running, true); assert.equal(me.subject, 'Anatomy'); assert.ok(me.since > 0); assert.ok(p1.now >= me.since);
+  assert.equal((await v.get('/api/profile/liveuser')).json.view.running.subject, 'Anatomy');
+  setSkew(17 * 3600000);
+  try {
+    const p2 = (await v2.get('/api/search?q=liveuser')).json.results.find(x => x.username === 'liveuser');
+    assert.equal(p2.running, false); assert.equal(p2.since, null);
+    assert.equal((await v.get('/api/profile/liveuser')).json.view.running, null);
+  } finally { setSkew(0); }
+  await a.post('/api/timer/stop', {});
+  assert.equal((await v2.get('/api/search?q=liveuser')).json.results.find(x => x.username === 'liveuser').running, false);
+});
+
+test('friends and private chat: friends only, private, unread', async () => {
+  const a = await reg('fra'), b = await reg('frb'), c = await reg('frc'), anon = new Client();
+  assert.equal((await anon.get('/api/friends')).status, 401);
+  assert.equal((await anon.get('/api/dm/fra')).status, 401);
+  assert.equal((await b.post('/api/dm/fra', { body: 'hi' })).status, 403);
+  assert.equal((await b.get('/api/dm/fra')).status, 403);
+  assert.equal((await b.post('/api/friends/request', { username: 'nobodyhere' })).status, 404);
+  assert.equal((await b.post('/api/friends/request', { username: 'frb' })).status, 400);
+  assert.equal((await b.post('/api/friends/request', { username: 'fra' })).json.state, 'sent');
+  assert.equal((await b.post('/api/friends/request', { username: 'fra' })).json.state, 'sent');
+  assert.equal((await b.post('/api/dm/fra', { body: 'hi' })).status, 403);
+  assert.equal((await a.get('/api/profile/frb')).json.view.friend, 'received');
+  assert.equal((await b.get('/api/profile/fra')).json.view.friend, 'sent');
+  assert.equal((await anon.get('/api/profile/fra')).json.view.friend, null);
+  assert.equal((await a.get('/api/friends/badge')).json.requests, 1);
+  assert.equal((await a.get('/api/search?q=frb')).json.results.find(p => p.username === 'frb').friend, 'received');
+  assert.equal((await a.post('/api/friends/respond', { username: 'frb', accept: true })).json.state, 'friends');
+  assert.equal((await c.post('/api/friends/respond', { username: 'fra', accept: true })).status, 400);
+  assert.equal((await b.post('/api/dm/fra', { body: '  سلام <b>x</b>  ' })).status, 200);
+  assert.equal((await b.post('/api/dm/fra', { body: '   ' })).status, 400);
+  assert.equal((await a.get('/api/friends/badge')).json.unread, 1);
+  const fl = (await a.get('/api/friends')).json;
+  assert.equal(fl.friends[0].username, 'frb'); assert.equal(fl.friends[0].unread, 1); assert.equal(fl.friends[0].last.body, 'سلام <b>x</b>');
+  const th = (await a.get('/api/dm/frb')).json;
+  assert.equal(th.messages.length, 1); assert.equal(th.messages[0].mine, false);
+  assert.equal((await a.get('/api/friends/badge')).json.unread, 0);
+  assert.equal((await a.post('/api/dm/frb', { body: 'اهلا' })).status, 200);
+  assert.equal((await b.get(`/api/dm/fra?after=${th.messages[0].id}`)).json.messages.length, 1);
+  // outsiders cannot read or write the pair, and nothing leaks on public pages
+  assert.equal((await c.get('/api/dm/fra')).status, 403);
+  assert.equal((await c.post('/api/dm/fra', { body: 'x' })).status, 403);
+  const pub = JSON.stringify((await anon.get('/api/profile/fra')).json) + JSON.stringify((await c.get('/api/search?q=fra')).json) + JSON.stringify((await c.get('/api/profile/fra')).json);
+  assert.ok(!pub.includes('اهلا') && !pub.includes('سلام'));
+  // decline and remove
+  assert.equal((await c.post('/api/friends/request', { username: 'fra' })).json.state, 'sent');
+  assert.equal((await a.post('/api/friends/respond', { username: 'frc', accept: false })).json.state, 'none');
+  assert.equal((await a.get('/api/profile/frc')).json.view.friend, 'none');
+  assert.equal((await a.post('/api/friends/remove', { username: 'frb' })).json.state, 'none');
+  assert.equal((await b.post('/api/dm/fra', { body: 'still?' })).status, 403);
+  assert.equal((await a.get('/api/friends')).json.friends.length, 0);
+});
+
+test('group call signalling: members only, relay, leave', async () => {
+  const a = await reg('cla'), b = await reg('clb'), o = await reg('clo'), anon = new Client();
+  const g = (await a.post('/api/groups', { name: 'call group' })).json;
+  const code = (await a.get(`/api/groups/${g.id}`)).json.group.code;
+  assert.equal((await b.post('/api/groups/join', { code })).status, 200);
+  const base = `/api/groups/${g.id}/call`;
+  assert.equal((await anon.post(`${base}/join`, {})).status, 401);
+  assert.equal((await o.post(`${base}/join`, {})).status, 404);
+  assert.equal((await o.get(`${base}/poll`)).status, 410);
+  assert.equal((await o.post(`${base}/signal`, { to: 1, data: { t: 'offer', sdp: 'x' } })).status, 410);
+  assert.equal((await o.get(base)).status, 404);
+  const ja = (await a.post(`${base}/join`, {})).json;
+  assert.deepEqual(ja.peers, []);
+  const jb = (await b.post(`${base}/join`, {})).json;
+  assert.equal(jb.peers.length, 1); assert.equal(jb.peers[0].userId, ja.me); assert.ok(jb.peers[0].seq < jb.seq);
+  assert.equal((await a.get(`/api/groups/${g.id}`)).json.callCount, 2);
+  assert.equal((await b.post(`${base}/signal`, { to: ja.me, data: { t: 'offer', sdp: 'v=0' } })).json.ok, true);
+  assert.equal((await b.post(`${base}/signal`, { to: ja.me, data: { t: 'evil', sdp: 'v=0' } })).status, 400);
+  assert.equal((await b.post(`${base}/signal`, { to: ja.me, data: { t: 'offer', sdp: 'x'.repeat(20000) } })).status, 400);
+  assert.equal((await o.post(`${base}/signal`, { to: ja.me, data: { t: 'offer', sdp: 'v' } })).status, 410);
+  const pa = (await a.get(`${base}/poll`)).json;
+  assert.equal(pa.signals.length, 1); assert.equal(pa.signals[0].from, jb.me); assert.equal(pa.signals[0].data.t, 'offer');
+  assert.equal((await a.get(`${base}/poll`)).json.signals.length, 0);
+  assert.equal((await a.get(`${base}/poll`)).json.peers.length, 1);
+  assert.equal((await b.post(`${base}/leave`, {})).status, 200);
+  assert.equal((await a.get(`${base}/poll`)).json.peers.length, 0);
+  assert.equal((await b.get(`${base}/poll`)).status, 410);
+  assert.equal((await a.get(base)).json.count, 1);
+});
+
+test('photo messages: group members only, friends only, checked type and size', async () => {
+  const a = await reg('pha'), b = await reg('phb'), out = await reg('phc'), anon = new Client();
+  const jpeg = 'data:image/jpeg;base64,' + Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(200, 7)]).toString('base64');
+  const gid = (await a.post('/api/groups', { name: 'جروب صور' })).json.id;
+  const code = (await a.get(`/api/groups/${gid}`)).json.group.code;
+  assert.equal((await b.post('/api/groups/join', { code })).status, 200);
+  assert.equal((await out.post('/api/groups/join', { code })).status, 200);
+  // empty, wrong type, oversized, broken image
+  assert.equal((await a.post(`/api/groups/${gid}/messages`, {})).status, 400);
+  assert.equal((await a.post(`/api/groups/${gid}/messages`, { photo: 'data:image/png;base64,AAAA' })).status, 400);
+  assert.equal((await a.post(`/api/groups/${gid}/messages`, { photo: 'data:image/jpeg;base64,' + 'A'.repeat(400001) })).status, 400);
+  assert.equal((await a.post(`/api/groups/${gid}/messages`, { photo: 'data:image/jpeg;base64,' + Buffer.alloc(50).toString('base64') })).status, 400);
+  const sent = await a.post(`/api/groups/${gid}/messages`, { photo: jpeg, w: 800, h: 600 });
+  assert.equal(sent.status, 200, JSON.stringify(sent.json));
+  assert.equal(sent.json.message.photo, true); assert.equal(sent.json.message.w, 800); assert.equal(sent.json.message.h, 600);
+  const mid = sent.json.message.id;
+  // a caption can ride along with a photo
+  const cap = await a.post(`/api/groups/${gid}/messages`, { photo: jpeg, body: 'شوف دي' });
+  assert.equal(cap.status, 200); assert.equal(cap.json.message.body, 'شوف دي'); assert.equal(cap.json.message.photo, true);
+  // the message list never carries the image bytes
+  const list = JSON.stringify((await b.get(`/api/groups/${gid}/messages`)).json);
+  assert.ok(!list.includes('base64') && list.length < 4000);
+  // only members can fetch the bytes
+  assert.equal((await anon.get(`/api/groups/${gid}/messages/${mid}/photo`)).status, 401);
+  const other = await reg('phd');
+  assert.equal((await other.get(`/api/groups/${gid}/messages/${mid}/photo`)).status, 404); // non-members see "not found"
+  const got = await b.get(`/api/groups/${gid}/messages/${mid}/photo`);
+  assert.equal(got.status, 200); assert.ok(String(got.json).length > 0);
+  // deleting a message takes its photo away too
+  assert.equal((await b.post(`/api/groups/${gid}/messages/${mid}/delete`)).status, 403); // only the sender or the owner
+  assert.equal((await a.post(`/api/groups/${gid}/messages/${mid}/delete`)).status, 200);
+  assert.equal((await b.get(`/api/groups/${gid}/messages/${mid}/photo`)).status, 404);
+  // private photos: the two friends only
+  assert.equal((await a.post('/api/friends/request', { username: 'phb' })).json.state, 'sent');
+  assert.equal((await b.post('/api/friends/respond', { username: 'pha', accept: true })).json.state, 'friends');
+  const dm = await a.post('/api/dm/phb', { photo: jpeg, w: 640, h: 480 });
+  assert.equal(dm.status, 200); assert.equal(dm.json.message.photo, true); assert.equal(dm.json.message.w, 640);
+  const dmid = dm.json.message.id;
+  const thread = (await b.get('/api/dm/pha')).json;
+  assert.equal(thread.messages.find(m => m.id === dmid).photo, true);
+  assert.equal((await b.get(`/api/dm/photo/${dmid}`)).status, 200);
+  assert.equal((await out.get(`/api/dm/photo/${dmid}`)).status, 404);
+  assert.equal((await anon.get(`/api/dm/photo/${dmid}`)).status, 401);
+  assert.equal((await b.post('/api/dm/pha', {})).status, 400);
+});
