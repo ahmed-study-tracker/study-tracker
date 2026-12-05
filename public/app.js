@@ -149,7 +149,7 @@ const moneyLines = v => `كسبت ${ar(v.earned)} دولار · صرفت ${ar(v.
 function shell(inner, active) {
   const v = S.view;
   const tabs = v ? [['/', 'المذاكرة'], ['/character', 'الشخصية'], ['/log', 'السجل'], ['/groups', 'الجروبات'], ['/people', 'الناس'], ['/account', 'حسابي']] : [['/', 'دخول'], ['/people', 'الناس']];
-  return `<header class="top"><h1>عداد المذاكرة</h1>${v ? `<span class="chip">معايا <span class="js-balance">${ar(v.balance)}</span> دولار</span>` : ''}</header>${inner}<nav class="tabs" aria-label="التنقل"><div class="in">${tabs.map(([p, l]) => `<a href="${p}" data-link ${active === p ? 'aria-current="page"' : ''}>${l}</a>`).join('')}</div></nav>`;
+  return `<header class="top"><h1>عداد المذاكرة</h1>${v ? `<a class="msgbtn" href="/friends" data-link aria-label="الأصحاب والرسايل">💬<i class="badge" id="msgbadge"${S.unread ? '' : ' hidden'}>${ar(S.unread || 0)}</i></a><span class="chip">معايا <span class="js-balance">${ar(v.balance)}</span> دولار</span>` : ''}</header>${inner}<nav class="tabs" aria-label="التنقل"><div class="in">${tabs.map(([p, l]) => `<a href="${p}" data-link ${active === p ? 'aria-current="page"' : ''}>${l}</a>`).join('')}</div></nav>`;
 }
 function recoveryScreen() {
   return `<div class="auth"><h1>احفظ كود الاسترجاع</h1><section class="card"><p>الكود ده هو الطريقة الوحيدة لو نسيت الباسورد. هيظهرلك مرة واحدة بس. اكتبه أو صوّر الشاشة واحتفظ بيه في مكان آمن.</p>
@@ -232,7 +232,7 @@ function characterPage() {
     }).join('')}</div></section>`;
 }
 function logPage() { return `<section class="card"><h2>السجل</h2>${logHtml(S.view)}</section>`; }
-const peopleListHtml = P => P ? (P.people.length ? P.people.map(p => `<a class="person" href="/u/${encodeURIComponent(p.username)}" data-link>${pic(p, 44)}<div class="main"><b>${esc(p.displayName)}${p.running ? ' 🟢' : ''}</b>${p.running ? `<span class="note live-line">🟢 بيذاكر دلوقتي${p.subject ? ': ' + esc(p.subject) : ''} · ${liveEl(p.since)}</span>` : ''}<span class="note">@${esc(p.username)} · الأسبوع ده ${hoursText(p.weekMs)} · الإجمالي ${hoursText(p.totalMs)} · ${ar(p.studiedDays)} يوم</span></div></a>`).join('') : '<p class="note">مفيش حد بالاسم ده.</p>') : '<p class="note">جاري التحميل…</p>';
+const peopleListHtml = P => P ? (P.people.length ? P.people.map(p => `<div class="prow"><a class="person" href="/u/${encodeURIComponent(p.username)}" data-link>${pic(p, 44)}<div class="main"><b>${esc(p.displayName)}${p.running ? ' 🟢' : ''}</b>${p.running ? `<span class="note live-line">🟢 بيذاكر دلوقتي${p.subject ? ': ' + esc(p.subject) : ''} · ${liveEl(p.since)}</span>` : ''}<span class="note">@${esc(p.username)} · الأسبوع ده ${hoursText(p.weekMs)} · الإجمالي ${hoursText(p.totalMs)} · ${ar(p.studiedDays)} يوم</span></div></a>${p.friend && p.friend !== 'self' ? `<div class="pact">${friendBtns(p.username, p.friend)}</div>` : ''}</div>`).join('') : '<p class="note">مفيش حد بالاسم ده.</p>') : '<p class="note">جاري التحميل…</p>';
 function peoplePage() {
   const U = S.ui, P = U.people;
   const list = peopleListHtml(P);
@@ -247,6 +247,7 @@ function profilePage() {
   const run = v.running;
   return `<section class="card">${v.user.photoV ? `<div class="bigpic"><img class="pimg" src="/api/photo/${encodeURIComponent(v.user.username)}?v=${v.user.photoV}" alt="" width="110" height="110"></div>` : ''}<h2>${esc(v.user.displayName)}</h2><p class="note">@${esc(v.user.username)}${v.isMe ? ' (ده ملفك)' : ''}</p>
     <div class="callout public"><b>ملف عام</b>أي حد معاه اللينك يقدر يشوف الصفحة دي. اللي ظاهر هنا: الساعات والمواضيع والأيام والسجل والشخصية واللبس والأثاث والفلوس.</div>
+    ${v.friend && v.friend !== 'self' ? `<div class="actions friendbar">${friendBtns(v.user.username, v.friend, true)}</div>` : ''}
     ${run ? `<p class="note live-line">🟢 بيذاكر دلوقتي: <strong>${esc(subjName(run.subject))}</strong> · ${liveEl(run.since)}</p>` : ''}
     <div class="stats"><div class="stat"><b>${hoursText(v.allMs)}</b>إجمالي المذاكرة</div><div class="stat"><b>${ar(v.studiedDays)}</b>يوم ذاكره</div><div class="stat"><b>${hoursText(v.week.ms)}</b>الأسبوع ده</div><div class="stat"><b>${hoursText(v.todayMs)}</b>النهارده</div></div></section>
   <section class="card"><h2>المواضيع</h2>${v.subjectsTotal.length ? v.subjectsTotal.map(s => row(subjName(s.name), '', hoursText(s.ms))).join('') : '<p class="note">لسه مفيش مواضيع.</p>'}</section>
@@ -357,6 +358,8 @@ function pageFor(route) {
   if (route.name === 'groups' && v) return [groupsPage(), '/groups'];
   if (route.name === 'group' && v) return [groupPage(), '/groups'];
   if (!v) return [null, '/'];
+  if (route.name === 'friends') return [friendsPage(), '/people'];
+  if (route.name === 'dm') return [dmPage(), '/people'];
   if (route.name === 'character') return [characterPage(), '/character'];
   if (route.name === 'log') return [logPage(), '/log'];
   if (route.name === 'account') return [accountPage(), '/account'];
@@ -417,6 +420,8 @@ function parseRoute(p) {
   if (p === '/people') return { name: 'people' };
   if (p === '/account') return { name: 'account' };
   if (p === '/groups') return { name: 'groups' };
+  if (p === '/friends') return { name: 'friends' };
+  const dmm = p.match(/^\/m\/([^/]+)$/); if (dmm) return { name: 'dm', user: decodeURIComponent(dmm[1]) };
   let gm = p.match(/^\/g\/(\d+)$/); if (gm) return { name: 'group', id: Number(gm[1]) };
   gm = p.match(/^\/join\/([A-Za-z0-9]+)$/); if (gm) return { name: 'join', code: gm[1].toUpperCase() };
   const m = p.match(/^\/u\/([^/]+)$/);
@@ -428,6 +433,7 @@ async function go(path, push = true) {
   S.route = parseRoute(location.pathname);
   S.ui.err = '';
   window.scrollTo(0, 0);
+  if (S.route.name !== 'friends' && S.route.name !== 'dm') refreshBadge();
   if (S.route.name === 'people') {
     S.ui.people = null; render();
     try { S.ui.people = await api('GET', '/api/people' + (S.ui.q ? `?q=${encodeURIComponent(S.ui.q)}` : '')); } catch (e) { toast(e.message, true); }
@@ -438,6 +444,20 @@ async function go(path, push = true) {
     S.ui.profile = null; render();
     try { S.ui.profile = (await api('GET', `/api/profile/${encodeURIComponent(S.route.user)}`)).view; } catch (e) { S.ui.profile = { error: e.message }; }
     if (S.route.name === 'profile') render();
+    return;
+  }
+  if (S.route.name === 'friends' && S.view) {
+    S.ui.fr = null; render();
+    try { S.ui.fr = await api('GET', '/api/friends'); S.unread = S.ui.fr.badge; } catch (e) { toast(e.message, true); }
+    if (S.route.name === 'friends') render();
+    return;
+  }
+  if (S.route.name === 'dm' && S.view) {
+    const user = S.route.user;
+    S.ui.dm = { user, peer: null, msgs: [], hasMore: false }; render();
+    try { const r = await api('GET', `/api/dm/${encodeURIComponent(user)}`); S.ui.dm = { user, peer: r.peer, msgs: r.messages, hasMore: r.hasMore }; } catch (e) { S.ui.dm = { user, error: e.message }; }
+    refreshBadge();
+    if (S.route.name === 'dm') { render(); const el = document.getElementById('dmlist'); if (el) el.scrollTop = el.scrollHeight; }
     return;
   }
   if (S.route.name === 'groups' && S.view) {
@@ -508,6 +528,13 @@ document.addEventListener('submit', async e => {
   }
   else if (f === 'mkgroup') { try { const r = await api('POST', '/api/groups', fd); go(`/g/${r.id}`); } catch (err) { toast(err.message, true); } }
   else if (f === 'joingroup') { try { const r = await api('POST', '/api/groups/join', fd); go(`/g/${r.id}`); } catch (err) { toast(err.message, true); } }
+  else if (f === 'dmsend') {
+    const D = S.ui.dm; const input = e.target.elements.body; const body = input.value;
+    if (!body.trim() || !D || !D.peer) return;
+    input.disabled = true;
+    try { const r = await api('POST', `/api/dm/${encodeURIComponent(D.user)}`, { body }); D.msgs.push(r.message); input.value = ''; const el = document.getElementById('dmlist'); if (el) { el.innerHTML = dmHtml(D); el.scrollTop = el.scrollHeight; } } catch (err) { toast(err.message, true); }
+    input.disabled = false; input.focus();
+  }
   else if (f === 'chat') {
     const G = S.ui.group; const input = e.target.elements.body; const body = input.value;
     if (!body.trim() || !G) return;
@@ -528,6 +555,11 @@ document.addEventListener('click', async e => {
     case 'slot': U.slot = d.v; return render();
     case 'ask': U.ask = true; return render();
     case 'cancelask': U.ask = false; U.draft = ''; return render();
+    case 'fr-add': return void friendAct('/api/friends/request', { username: d.u });
+    case 'fr-yes': return void friendAct('/api/friends/respond', { username: d.u, accept: true });
+    case 'fr-no': return void friendAct('/api/friends/respond', { username: d.u, accept: false });
+    case 'fr-remove': return void friendAct('/api/friends/remove', { username: d.u }, !!d.sure);
+    case 'dmolder': { const D = U.dm; try { const r = await api('GET', `/api/dm/${encodeURIComponent(D.user)}?before=${D.msgs[0].id}`); D.msgs = [...r.messages, ...D.msgs]; D.hasMore = r.hasMore; const el = document.getElementById('dmlist'); if (el) el.innerHTML = dmHtml(D); } catch (err) { toast(err.message, true); } return; }
     case 'rmphoto': return void act('/api/account/photo', { photo: null });
     case 'start': { const subject = d.with ? U.draft : ''; U.ask = false; U.draft = ''; showDua(); return void act('/api/timer/start', { subject }); }
     case 'stop': return void act('/api/timer/stop');
@@ -580,7 +612,6 @@ document.addEventListener('click', async e => {
   go(location.pathname, false);
 })();
 
-
 // ----- profile photo: shrink in the browser, send a small JPEG -----
 async function shrinkPhoto(file) {
   const url = URL.createObjectURL(file);
@@ -606,6 +637,73 @@ document.addEventListener('change', async e => {
   await act('/api/account/photo', { photo: data });
 });
 
+// ---------- friends and private chat ----------
+function friendBtns(u, state, full) {
+  const e = esc(u);
+  if (state === 'none') return `<button class="small" data-action="fr-add" data-u="${e}">ضيف صاحب</button>`;
+  if (state === 'sent') return `<span class="note">الطلب اتبعت</span><button class="small ghost" data-action="fr-remove" data-u="${e}">إلغاء الطلب</button>`;
+  if (state === 'received') return `<button class="small primary" data-action="fr-yes" data-u="${e}">قبول</button><button class="small ghost" data-action="fr-no" data-u="${e}">رفض</button>`;
+  if (state === 'friends') return `<a class="btn small" href="/m/${encodeURIComponent(u)}" data-link>رسالة</a>${full ? `<button class="small ghost" data-action="fr-remove" data-sure="1" data-u="${e}">شيل من الأصحاب</button>` : ''}`;
+  return '';
+}
+const avatarOf = p => p.photoV ? `<img class="pimg" src="/api/photo/${encodeURIComponent(p.username)}?v=${p.photoV}" alt="" width="44" height="44" style="width:44px;height:44px">` : `<div class="pimg ph s44" aria-hidden="true">👤</div>`;
+function friendsPage() {
+  const F = S.ui.fr;
+  if (!F) return '<p class="loading">جاري التحميل…</p>';
+  const row = (p, extra, link) => `<div class="prow"><a class="person" href="${link || '/u/' + encodeURIComponent(p.username)}" data-link>${avatarOf(p)}<div class="main"><b>${esc(p.displayName)}${p.unread ? ` <i class="badge">${ar(p.unread)}</i>` : ''}</b><span class="note">@${esc(p.username)}</span>${extra || ''}</div></a></div>`;
+  const inc = F.incoming.map(p => `<div class="prow"><a class="person" href="/u/${encodeURIComponent(p.username)}" data-link>${avatarOf(p)}<div class="main"><b>${esc(p.displayName)}</b><span class="note">@${esc(p.username)} · عايز يبقى صاحبك</span></div></a><div class="pact">${friendBtns(p.username, 'received')}</div></div>`).join('');
+  const fr = F.friends.map(p => row(p, p.last ? `<span class="note lastmsg">${p.last.mine ? 'انت: ' : ''}${esc(p.last.body)}</span>` : '<span class="note">ابدأ المحادثة</span>', '/m/' + encodeURIComponent(p.username))).join('');
+  const out = F.outgoing.map(p => `<div class="prow"><a class="person" href="/u/${encodeURIComponent(p.username)}" data-link>${avatarOf(p)}<div class="main"><b>${esc(p.displayName)}</b><span class="note">@${esc(p.username)}</span></div></a><div class="pact">${friendBtns(p.username, 'sent')}</div></div>`).join('');
+  return `<section class="card"><h2>الأصحاب والرسايل</h2><p class="note">تقدر تتكلم مع حد بس لو بقيتوا أصحاب. الشات بينكم انتم الاتنين بس. ضيف أصحاب من <a href="/people" data-link>قايمة الناس</a>.</p></section>
+  ${F.incoming.length ? `<section class="card"><h2>طلبات صداقة (${ar(F.incoming.length)})</h2>${inc}</section>` : ''}
+  <section class="card"><h2>أصحابي (${ar(F.friends.length)})</h2>${fr || '<p class="note">لسه معندكش أصحاب. ادخل على «الناس» وابعت طلب صداقة.</p>'}</section>
+  ${F.outgoing.length ? `<section class="card"><h2>طلبات بعتّها</h2>${out}</section>` : ''}`;
+}
+function dmHtml(D) {
+  if (!D.msgs.length) return '<p class="note">لسه مفيش رسايل. ابدأ الكلام.</p>';
+  return (D.hasMore ? '<div class="actions"><button class="small" data-action="dmolder">رسايل أقدم</button></div>' : '') + D.msgs.map(m => `<div class="msg${m.mine ? ' mine' : ''}"><div class="meta">${esc(tfmt(m.at))}</div><div class="body">${esc(m.body)}</div></div>`).join('');
+}
+function dmPage() {
+  const D = S.ui.dm;
+  if (!D || (!D.peer && !D.error)) return '<p class="loading">جاري التحميل…</p>';
+  if (D.error) return `<section class="card"><h2>مش متاح</h2><p>${esc(D.error)}</p><a class="btn" href="/friends" data-link>الأصحاب</a> <a class="btn" href="/u/${encodeURIComponent(D.user)}" data-link>البروفايل</a></section>`;
+  const p = D.peer;
+  return `<section class="card"><a class="person" href="/u/${encodeURIComponent(p.username)}" data-link>${avatarOf(p)}<div class="main"><b>${esc(p.displayName)}</b><span class="note">@${esc(p.username)} · محادثة خاصة بينكم انتم الاتنين</span></div></a>
+    <div id="dmlist" class="chatlist" role="log" aria-live="polite">${dmHtml(D)}</div>
+    <form data-form="dmsend" class="chatform"><input type="text" name="body" maxlength="1000" autocomplete="off" placeholder="اكتب رسالة" aria-label="اكتب رسالة" required><button class="primary" type="submit">ابعت</button></form>
+    <div class="actions"><a class="btn small ghost" href="/friends" data-link>رجوع للأصحاب</a></div></section>`;
+}
+function drawBadge() {
+  const el = document.getElementById('msgbadge'); if (!el) return;
+  el.hidden = !S.unread; el.textContent = ar(S.unread || 0);
+}
+async function refreshBadge() {
+  if (!S.view) return;
+  try { S.unread = (await api('GET', '/api/friends/badge')).total; drawBadge(); } catch {}
+}
+async function friendAct(url, body, sure) {
+  if (sure && !confirm('تشيله من الأصحاب؟ الشات بينكم هيتقفل لحد ما تبقوا أصحاب تاني.')) return;
+  try { const r = await api('POST', url, body); if (r.message) toast(r.message); } catch (err) { toast(err.message, true); }
+  go(location.pathname, false); refreshBadge();
+}
+let dmBusy = false;
+async function pollDm() {
+  const D = S.ui.dm;
+  if (S.route?.name !== 'dm' || !D || !D.peer || document.hidden || dmBusy) return;
+  dmBusy = true;
+  try {
+    const last = D.msgs.length ? D.msgs[D.msgs.length - 1].id : 0;
+    const r = await api('GET', `/api/dm/${encodeURIComponent(D.user)}?after=${last}`);
+    if (S.ui.dm === D && r.messages.length) { D.msgs.push(...r.messages); const el = document.getElementById('dmlist'); if (el) { el.innerHTML = dmHtml(D); el.scrollTop = el.scrollHeight; } refreshBadge(); }
+  } catch (e) { if (e.status === 403 || e.status === 404) { S.ui.dm = { user: D.user, error: e.message }; render(); } }
+  dmBusy = false;
+}
+setInterval(pollDm, 4000);
+setInterval(async () => {
+  if (document.hidden || !S.view) return;
+  if (S.route?.name === 'friends') { try { S.ui.fr = await api('GET', '/api/friends'); S.unread = S.ui.fr.badge; if (S.route.name === 'friends') { const y = window.scrollY; render(); window.scrollTo(0, y); } } catch {} }
+  else refreshBadge();
+}, 20000);
 
 // ----- public "studying now": tick every second, refetch gently -----
 setInterval(() => {
