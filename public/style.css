@@ -128,3 +128,6 @@ a { color:#67e8f9; }
 .photobox .note { margin:4px 0; }
 .vh { position:absolute; width:1px; height:1px; opacity:0; overflow:hidden; }
 .person img.pimg { width:44px; height:44px; }
+
+.live { display:inline-block; unicode-bidi:isolate; font-family: ui-monospace, Menlo, monospace; color:#22d3ee; text-shadow:0 0 8px rgba(34,211,238,.6); font-variant-numeric:tabular-nums; }
+.live-line { color:#67e8f9 !important; }
