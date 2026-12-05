@@ -24,7 +24,7 @@ function overlay() {
   el.innerHTML = `<div class="callbar"><b>مكالمة المذاكرة</b><span class="note" id="callnote"></span></div>
     <div class="callgrid" id="callgrid"></div>
     <div class="callmsg" id="callmsg" role="status" aria-live="polite"></div>
-    <div class="callctl"><button id="cmic" type="button" aria-pressed="false">اقفل المايك</button><button id="ccam" type="button" aria-pressed="false">اقفل الكاميرا</button><button id="cleave" type="button" class="danger">اخرج</button></div>`;
+    <div class="callctl"><button id="cmic" type="button" aria-pressed="false">اقفل المايك</button><button id="ccam" type="button" aria-pressed="false">اقفل الكاميرا</button><button id="cflip" type="button" title="اقلب الكاميرا">اقلب الكاميرا</button><button id="cleave" type="button" class="danger">اخرج</button></div>`;
   document.body.appendChild(el);
   return el;
 }
@@ -167,7 +167,7 @@ function mediaError(e) {
 
 export async function startCall(gid, myName, onEnd) {
   if (st) return;
-  st = { gid, pcs: new Map(), peers: new Map(), early: new Map(), mic: true, cam: true, fails: 0, onEnd, seq: 0, stream: null, root: null };
+  st = { gid, pcs: new Map(), peers: new Map(), early: new Map(), mic: true, cam: true, fails: 0, onEnd, seq: 0, stream: null, root: null, facing: 'user' };
   const s = st;
   s.root = overlay();
   s.onHide = () => { try { navigator.sendBeacon(`/api/groups/${gid}/call/leave`, new Blob(['{}'], { type: 'application/json' })); } catch {} stopMedia(); };
@@ -186,16 +186,43 @@ export async function startCall(gid, myName, onEnd) {
   const me = tileFor('me', myName || 'انت', true);
   me.querySelector('video').srcObject = s.stream;
   setFlags('me', { cam: s.cam, mic: true });
-  const mic = s.root.querySelector('#cmic'), cam = s.root.querySelector('#ccam');
+  const mic = s.root.querySelector('#cmic'), cam = s.root.querySelector('#ccam'), flip = s.root.querySelector('#cflip');
   const refresh = () => {
     mic.textContent = s.mic ? 'اقفل المايك' : 'افتح المايك'; mic.setAttribute('aria-pressed', String(!s.mic)); mic.classList.toggle('off', !s.mic);
     cam.textContent = s.cam ? 'اقفل الكاميرا' : 'افتح الكاميرا'; cam.setAttribute('aria-pressed', String(!s.cam)); cam.classList.toggle('off', !s.cam);
     cam.disabled = !s.stream.getVideoTracks().length;
+    if (flip) flip.hidden = !s.stream.getVideoTracks().length;
     setFlags('me', { mic: s.mic, cam: s.cam });
   };
   for (const tr of s.stream.getVideoTracks()) tr.enabled = s.cam;
   mic.onclick = () => { s.mic = !s.mic; for (const tr of s.stream.getAudioTracks()) tr.enabled = s.mic; refresh(); for (const uid of s.pcs.keys()) sendState(uid); };
   cam.onclick = () => { s.cam = !s.cam; for (const tr of s.stream.getVideoTracks()) tr.enabled = s.cam; refresh(); for (const uid of s.pcs.keys()) sendState(uid); };
+  if (flip) flip.onclick = async () => {
+    if (s !== st) return;
+    const next = s.facing === 'user' ? 'environment' : 'user';
+    flip.disabled = true;
+    try {
+      const stream2 = await navigator.mediaDevices.getUserMedia({ audio: false, video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: { ideal: next } } });
+      const nt = stream2.getVideoTracks()[0];
+      if (!nt) throw new Error('nocam');
+      const old = s.stream.getVideoTracks()[0];
+      if (old) { s.stream.removeTrack(old); old.stop(); }
+      nt.enabled = s.cam;
+      s.stream.addTrack(nt);
+      s.facing = next;
+      const me = s.root.querySelector('[data-uid="me"] video');
+      if (me) { me.srcObject = null; me.srcObject = s.stream; me.play?.().catch(() => {}); }
+      for (const e of s.pcs.values()) {
+        const sender = e.pc.getSenders().find(x => x.track && x.track.kind === 'video');
+        if (sender) await sender.replaceTrack(nt);
+      }
+      note('');
+    } catch (e) {
+      note('مقدرناش نقلب الكاميرا على الجهاز ده.');
+    }
+    flip.disabled = false;
+    refresh();
+  };
   refresh();
   try {
     const j = await post(`/api/groups/${gid}/call/join`);
