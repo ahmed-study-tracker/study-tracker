@@ -1,5 +1,6 @@
 import express from 'express';
 import ICONS from './icons.js';
+import { mountCalls } from './callroom.js';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -626,11 +627,12 @@ export async function createApp(db) {
     });
     res.json({ id });
   }));
+  const calls = mountCalls({ app, wrap, needUser, membership, db, limit, HttpError, now: Date.now });
   app.get('/api/groups/:id', wrap(async (req, res) => {
     const uid = await needUser(req);
     const g = await membership(db.query, req.params.id, uid);
     const members = await memberStatus(db.query, g.id);
-    res.json({ group: { id: g.id, name: g.name, description: g.description, code: g.code, isOwner: g.owner_id === uid, ownerId: g.owner_id, createdAt: g.created_at }, members, now: clock(), me: uid });
+    res.json({ group: { id: g.id, name: g.name, description: g.description, code: g.code, isOwner: g.owner_id === uid, ownerId: g.owner_id, createdAt: g.created_at }, members, now: clock(), me: uid, callCount: calls.count(g.id) });
   }));
   app.get('/api/groups/:id/messages', wrap(async (req, res) => {
     const uid = await needUser(req);
