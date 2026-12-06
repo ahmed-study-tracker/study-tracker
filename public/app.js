@@ -58,57 +58,110 @@ async function act(url, body, { msg } = {}) {
 const INK = '#251f21';
 const hexOf = (list, v) => (list.find(x => x.value === v) || list[0]).hex;
 const clothById = id => S.cat.clothes.find(c => c.id === id);
+let charSeq = 0;
 function character(equip, look) {
   const L = S.cat.lookOptions;
   const SKIN = hexOf(L.skin, look.skin), HAIR = hexOf(L.hairColor, look.hairColor);
-  const sx = look.build === 'slim' ? 0.86 : look.build === 'broad' ? 1.2 : 1;
+  const sx = look.build === 'slim' ? 0.88 : look.build === 'broad' ? 1.16 : 1;
   const get = s => (equip[s] ? clothById(equip[s]) : undefined);
   const top = get('top'), bottom = get('bottom'), head = get('head'), face = get('face'), feet = get('feet'), neck = get('neck');
   const hand = get('hand'), back = get('back');
+  const uid = 'ch' + (++charSeq);
   const topColor = top?.color ?? '#cfd6d3';
   const longSleeve = top?.design === 'hoodie' || top?.design === 'coat';
   const accent = top?.accent ?? '#585254';
   const bottomColor = bottom?.color ?? '#585254';
   const short = bottom?.design === 'short';
-  const legBottom = short ? 48 : 53;
-  let s = `<g stroke-linejoin="round"><g transform="translate(20 0) scale(${sx} 1) translate(-20 0)">`;
-  if (back?.design === 'cape') s += `<path d="M12 27 L5 62 L35 62 L28 27Z" fill="${back.color}" stroke="${INK}" stroke-width="1"/>`;
-  if (back?.design === 'wings') s += `<path d="M14 30 C3 20 -1 34 7 41 C0 44 5 52 14 47Z" fill="${back.color}" stroke="${INK}" stroke-width="1"/><path d="M26 30 C37 20 41 34 33 41 C40 44 35 52 26 47Z" fill="${back.color}" stroke="${INK}" stroke-width="1"/>`;
-  if (back?.design === 'bag') s += `<rect x="4" y="29" width="9" height="15" rx="2" fill="${back.color}" stroke="${INK}" stroke-width="1"/><path d="M6 29 C6 24 11 24 11 29" fill="none" stroke="${INK}" stroke-width="1"/>`;
-  s += `<rect x="12" y="43" width="16" height="${legBottom - 43}" rx="2" fill="${bottomColor}" stroke="${INK}" stroke-width="1"/><line x1="20" y1="45" x2="20" y2="${legBottom}" stroke="${INK}" stroke-width="0.8"/>`;
-  if (short) s += `<rect x="13" y="48" width="6" height="5" fill="${SKIN}" stroke="${INK}" stroke-width="0.8"/><rect x="21" y="48" width="6" height="5" fill="${SKIN}" stroke="${INK}" stroke-width="0.8"/>`;
-  s += `<rect x="11" y="53" width="9" height="5" rx="2" fill="${feet?.color ?? SKIN}" stroke="${INK}" stroke-width="1"/><rect x="20" y="53" width="9" height="5" rx="2" fill="${feet?.color ?? SKIN}" stroke="${INK}" stroke-width="1"/>`;
-  s += `<rect x="6" y="28" width="5" height="${longSleeve ? 14 : 7}" rx="2" fill="${topColor}" stroke="${INK}" stroke-width="1"/><rect x="29" y="28" width="5" height="${longSleeve ? 14 : 7}" rx="2" fill="${topColor}" stroke="${INK}" stroke-width="1"/>`;
-  if (!longSleeve) s += `<rect x="6.5" y="35" width="4" height="6" rx="2" fill="${SKIN}" stroke="${INK}" stroke-width="0.8"/><rect x="29.5" y="35" width="4" height="6" rx="2" fill="${SKIN}" stroke="${INK}" stroke-width="0.8"/>`;
-  s += `<rect x="11" y="27" width="18" height="19" rx="4" fill="${topColor}" stroke="${INK}" stroke-width="1"/>`;
+  const legBottom = short ? 49 : 54;
+  const shade = (hex, k) => {
+    const h = String(hex).replace('#', '');
+    if (h.length !== 6) return hex;
+    const n = parseInt(h, 16);
+    const cl = v => Math.max(0, Math.min(255, Math.round(v)));
+    const r = cl(((n >> 16) & 255) * k), g = cl(((n >> 8) & 255) * k), b = cl((n & 255) * k);
+    return '#' + ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1);
+  };
+  const light = shade(topColor, 1.16), dark = shade(topColor, 0.72);
+  const bLight = shade(bottomColor, 1.14), bDark = shade(bottomColor, 0.7);
+  const skinDark = shade(SKIN, 0.86), skinLight = shade(SKIN, 1.1);
+  const hairLight = shade(HAIR, 1.45);
+  let s = `<defs>
+    <linearGradient id="${uid}s" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${skinLight}"/><stop offset="1" stop-color="${skinDark}"/></linearGradient>
+    <linearGradient id="${uid}t" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${light}"/><stop offset="1" stop-color="${dark}"/></linearGradient>
+    <linearGradient id="${uid}b" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${bLight}"/><stop offset="1" stop-color="${bDark}"/></linearGradient>
+    <linearGradient id="${uid}h" x1="0" y1="0" x2="0.6" y2="1"><stop offset="0" stop-color="${hairLight}"/><stop offset="1" stop-color="${HAIR}"/></linearGradient>
+    <radialGradient id="${uid}g" cx="0.35" cy="0.3" r="0.8"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+  </defs>`;
+  s += `<ellipse cx="20" cy="59.5" rx="11.5" ry="2.4" fill="#000" opacity=".14"/>`;
+  s += `<g stroke-linejoin="round" stroke-linecap="round"><g transform="translate(20 0) scale(${sx} 1) translate(-20 0)">`;
+  // ---- back layer
+  if (back?.design === 'cape') s += `<path d="M12.5 27 C8 38 4 50 4.5 60 L35.5 60 C36 50 32 38 27.5 27Z" fill="${back.color}" stroke="#00000055" stroke-width=".6"/><path d="M13 30 C10 42 8 50 8.5 58" fill="none" stroke="#ffffff40" stroke-width="1"/>`;
+  if (back?.design === 'wings') s += `<g fill="${back.color}" stroke="#00000044" stroke-width=".6"><path d="M14 29 C5 22 0 31 4 39 C0 42 3 49 10 47 C13 46 15 38 15 33Z"/><path d="M26 29 C35 22 40 31 36 39 C40 42 37 49 30 47 C27 46 25 38 25 33Z"/></g><path d="M11 33 C7 36 6 41 8 45M29 33 C33 36 34 41 32 45" fill="none" stroke="#00000033" stroke-width=".8"/>`;
+  if (back?.design === 'bag') s += `<path d="M5.5 30 h8 a2 2 0 0 1 2 2 v11 a2 2 0 0 1-2 2 h-8 a2 2 0 0 1-2-2 V32 a2 2 0 0 1 2-2Z" fill="${back.color}" stroke="#00000055" stroke-width=".7"/><path d="M7 30 C7 24.5 12 24.5 12 30" fill="none" stroke="#00000066" stroke-width="1.1"/>`;
+  // ---- legs + shoes
+  s += `<path d="M14 43 h5.4 V${legBottom} h-5.4Z" fill="url(#${uid}b)" stroke="#00000044" stroke-width=".7"/>`;
+  s += `<path d="M20.6 43 h5.4 V${legBottom} h-5.4Z" fill="url(#${uid}b)" stroke="#00000044" stroke-width=".7"/>`;
+  s += `<path d="M16.6 44 V${legBottom - 1}M23.4 44 V${legBottom - 1}" stroke="#00000022" stroke-width=".7"/>`;
+  if (short) s += `<path d="M15 48.4 h4.2 v4.4 h-4.2ZM20.8 48.4 h4.2 v4.4 h-4.2Z" fill="${SKIN}" stroke="#00000033" stroke-width=".5"/>`;
+  const shoeColor = feet?.color ?? SKIN;
+  s += `<g><path d="M11.6 53 h8.2 v3.6 a1.6 1.6 0 0 1-1.6 1.6 h-5 a1.6 1.6 0 0 1-1.6-1.6Z" fill="${shoeColor}" stroke="#00000055" stroke-width=".7"/><path d="M20.2 53 h8.2 v3.6 a1.6 1.6 0 0 1-1.6 1.6 h-5 a1.6 1.6 0 0 1-1.6-1.6Z" fill="${shoeColor}" stroke="#00000055" stroke-width=".7"/><path d="M11.6 56.6 h8.2M20.2 56.6 h8.2" stroke="#00000055" stroke-width=".9"/><path d="M13 54 h3" stroke="#ffffff66" stroke-width=".9"/></g>`;
+  // ---- arms
+  const armLen = longSleeve ? 15 : 8;
+  s += `<path d="M12.4 29.5 C9.6 30 8 31.6 7.6 34 V${29.5 + armLen} a2 2 0 0 0 2 2 h1.4 a2 2 0 0 0 2-2Z" fill="url(#${uid}t)" stroke="#00000044" stroke-width=".7"/>`;
+  s += `<path d="M27.6 29.5 C30.4 30 32 31.6 32.4 34 V${29.5 + armLen} a2 2 0 0 0-2 2 h-1.4 a2 2 0 0 0-2-2Z" fill="url(#${uid}t)" stroke="#00000044" stroke-width=".7"/>`;
+  if (!longSleeve) s += `<path d="M8.6 ${36} h3.6 v4.6 a1.8 1.8 0 0 1-3.6 0Z" fill="${SKIN}" stroke="#00000033" stroke-width=".6"/><path d="M27.8 ${36} h3.6 v4.6 a1.8 1.8 0 0 1-3.6 0Z" fill="${SKIN}" stroke="#00000033" stroke-width=".6"/>`;
+  // ---- torso
+  s += `<path d="M14 27.4 C11.4 27.6 10.2 29.4 10.2 32.4 V42.4 C10.2 45 11.8 46.4 14.4 46.4 H25.6 C28.2 46.4 29.8 45 29.8 42.4 V32.4 C29.8 29.4 28.6 27.6 26 27.4Z" fill="url(#${uid}t)" stroke="#00000055" stroke-width=".8"/>`;
+  s += `<path d="M14 27.4 C11.4 27.6 10.2 29.4 10.2 32.4 V42.4 C10.2 45 11.8 46.4 14.4 46.4 H25.6 C28.2 46.4 29.8 45 29.8 42.4 V32.4 C29.8 29.4 28.6 27.6 26 27.4Z" fill="url(#${uid}g)"/>`;
   const d = top?.design;
-  if (d === 'stripes') s += [31, 35, 39, 43].map(y => `<rect x="11.5" y="${y}" width="17" height="2" fill="${accent}"/>`).join('');
-  if (d === 'star') s += `<polygon points="20,31 21.6,34.6 25.5,35 22.6,37.5 23.5,41.3 20,39.3 16.5,41.3 17.4,37.5 14.5,35 18.4,34.6" fill="${accent}"/>`;
-  if (d === 'heart') s += `<path d="M20 41 C13 36 15 31 18 32.5 C19 33 20 34 20 34 C20 34 21 33 22 32.5 C25 31 27 36 20 41Z" fill="${accent}"/>`;
-  if (d === 'cross') s += `<path d="M18.3 31 H21.7 V34.3 H25 V37.7 H21.7 V41 H18.3 V37.7 H15 V34.3 H18.3Z" fill="${accent}"/>`;
-  if (d === 'pocket') s += `<rect x="14" y="32" width="6" height="6" rx="1" fill="${accent}" stroke="${INK}" stroke-width="0.6"/>`;
-  if (d === 'jersey') s += `<rect x="17" y="27.5" width="6" height="18" fill="${accent}"/><text x="20" y="40" font-size="7" text-anchor="middle" fill="#d9434e" font-weight="700">10</text>`;
-  if (d === 'hoodie') s += `<path d="M13 28 C14 22 26 22 27 28 C24 31 16 31 13 28Z" fill="${accent}" stroke="${INK}" stroke-width="0.8"/><rect x="14" y="38" width="12" height="5" rx="1.5" fill="${accent}"/>`;
-  if (d === 'coat') s += `<line x1="20" y1="28" x2="20" y2="46" stroke="${accent}" stroke-width="0.8"/><path d="M20 28 L15 33 L20 36Z M20 28 L25 33 L20 36Z" fill="#e8e6e6" stroke="${accent}" stroke-width="0.6"/><circle cx="21.8" cy="39" r="0.8" fill="${accent}"/><circle cx="21.8" cy="43" r="0.8" fill="${accent}"/>`;
-  if (neck && neck.design !== 'phones') s += `<path d="M15 27 C14 38 26 38 25 27" fill="none" stroke="${INK}" stroke-width="1.2"/><circle cx="20" cy="39" r="2.2" fill="${neck.design === 'chain' ? '#e0b84f' : neck.design === 'medal' ? '#c9ced1' : '#8d8789'}" stroke="${INK}" stroke-width="0.8"/>`;
-  if (hand?.design === 'gloves') s += `<rect x="5.5" y="33" width="6" height="8" rx="2.5" fill="${hand.color}" stroke="${INK}" stroke-width="0.8"/><rect x="28.5" y="33" width="6" height="8" rx="2.5" fill="${hand.color}" stroke="${INK}" stroke-width="0.8"/>`;
-  if (hand?.design === 'watch') s += `<rect x="29.5" y="34.5" width="5" height="3.2" rx="1.2" fill="${hand.color}" stroke="${INK}" stroke-width="0.8"/>`;
-  s += `</g><circle cx="20" cy="16" r="11" fill="${SKIN}" stroke="${INK}" stroke-width="1"/>`;
-  if (neck?.design === 'phones') s += `<path d="M8 17 C8 2 32 2 32 17" fill="none" stroke="${neck.color}" stroke-width="2.2"/><rect x="4.5" y="14" width="5.5" height="9" rx="2.4" fill="${neck.color}" stroke="${INK}" stroke-width="0.8"/><rect x="30" y="14" width="5.5" height="9" rx="2.4" fill="${neck.color}" stroke="${INK}" stroke-width="0.8"/>`;
+  if (d === 'stripes') s += [31, 34.5, 38, 41.5].map(y => `<rect x="10.6" y="${y}" width="18.8" height="2.1" fill="${accent}" opacity=".95"/>`).join('');
+  if (d === 'star') s += `<polygon points="20,30.5 21.7,34.4 25.9,34.8 22.7,37.6 23.6,41.7 20,39.5 16.4,41.7 17.3,37.6 14.1,34.8 18.3,34.4" fill="${accent}"/>`;
+  if (d === 'heart') s += `<path d="M20 42 C12.6 36.6 14.8 31 18.1 32.7 C19.2 33.2 20 34.2 20 34.2 C20 34.2 20.8 33.2 21.9 32.7 C25.2 31 27.4 36.6 20 42Z" fill="${accent}"/>`;
+  if (d === 'cross') s += `<path d="M18.2 31.2 H21.8 V34.6 H25.2 V38.2 H21.8 V41.6 H18.2 V38.2 H14.8 V34.6 H18.2Z" fill="${accent}"/>`;
+  if (d === 'pocket') s += `<path d="M14.4 32.4 h6.4 v6 a1 1 0 0 1-1 1 h-4.4 a1 1 0 0 1-1-1Z" fill="${accent}" stroke="#00000033" stroke-width=".5"/>`;
+  if (d === 'jersey') s += `<path d="M16.6 27.6 h6.8 v18.8 h-6.8Z" fill="${accent}"/><text x="20" y="39.6" font-size="7" text-anchor="middle" fill="${topColor}" font-weight="700" font-family="system-ui,sans-serif">10</text>`;
+  if (d === 'hoodie') s += `<path d="M13.6 28 C14.2 22.6 25.8 22.6 26.4 28 C23.6 31.2 16.4 31.2 13.6 28Z" fill="${accent}" stroke="#00000044" stroke-width=".6"/><path d="M15.6 38.4 h8.8 a1.6 1.6 0 0 1 1.6 1.6 v3.6 a1.6 1.6 0 0 1-1.6 1.6 h-8.8Z" fill="${accent}"/><path d="M17 29.6 v4M23 29.6 v4" stroke="#ffffff55" stroke-width=".8"/>`;
+  if (d === 'coat') s += `<path d="M20 28 V46.4" stroke="${accent}" stroke-width=".9"/><path d="M20 28 L15.2 33.4 L20 36.6Z M20 28 L24.8 33.4 L20 36.6Z" fill="${topColor}" stroke="${accent}" stroke-width=".6"/><circle cx="21.9" cy="39.4" r=".85" fill="${accent}"/><circle cx="21.9" cy="43.4" r=".85" fill="${accent}"/>`;
+  // folds
+  s += `<path d="M12.4 40.6 C13.6 42 14.2 43.4 14.4 45M27.6 40.6 C26.4 42 25.8 43.4 25.6 45" fill="none" stroke="#00000026" stroke-width=".7"/>`;
+  // collar
+  s += `<path d="M16.6 27.6 C17.6 29.6 22.4 29.6 23.4 27.6" fill="none" stroke="#00000044" stroke-width=".8"/>`;
+  // ---- hand accessories
+  if (hand?.design === 'gloves') s += `<path d="M8.4 33.6 h4 v7 a2 2 0 0 1-4 0Z" fill="${hand.color}" stroke="#00000055" stroke-width=".6"/><path d="M27.6 33.6 h4 v7 a2 2 0 0 1-4 0Z" fill="${hand.color}" stroke="#00000055" stroke-width=".6"/>`;
+  if (hand?.design === 'watch') s += `<path d="M28.4 34.4 h3.4 v2.8 h-3.4Z" fill="${hand.color}" stroke="#00000066" stroke-width=".6"/><circle cx="30.1" cy="35.8" r=".9" fill="#ffffff88"/>`;
+  // ---- neck + head
+  s += `<path d="M17.6 24.6 h4.8 v4.4 c0 1.4-4.8 1.4-4.8 0Z" fill="${skinDark}" stroke="#00000033" stroke-width=".5"/>`;
+  if (neck && neck.design !== 'phones') s += `<path d="M15.4 27.2 C14.6 37.4 25.4 37.4 24.6 27.2" fill="none" stroke="#000000aa" stroke-width="1.1"/><circle cx="20" cy="38.4" r="2.3" fill="${neck.design === 'chain' ? '#e8c14a' : neck.design === 'medal' ? '#cdd3d6' : '#9a9497'}" stroke="#00000088" stroke-width=".7"/>`;
+  s += `<ellipse cx="9.9" cy="17.4" rx="1.9" ry="2.5" fill="${skinDark}"/><ellipse cx="30.1" cy="17.4" rx="1.9" ry="2.5" fill="${skinDark}"/>`;
+  s += `<ellipse cx="20" cy="16.2" rx="10.4" ry="11" fill="url(#${uid}s)" stroke="#00000055" stroke-width=".7"/>`;
+  s += `<ellipse cx="20" cy="16.2" rx="10.4" ry="11" fill="url(#${uid}g)" opacity=".7"/>`;
+  // face
+  s += `<path d="M14.6 13.4 q2.2-1.5 4.4-.4M21 13 q2.2-1.1 4.4.4" fill="none" stroke="${shade(HAIR, 0.85)}" stroke-width="1.1"/>`;
+  s += `<ellipse cx="16.6" cy="17" rx="2.2" ry="2.6" fill="#fff" opacity=".95"/><ellipse cx="23.4" cy="17" rx="2.2" ry="2.6" fill="#fff" opacity=".95"/>`;
+  s += `<circle cx="16.8" cy="17.1" r="1.45" fill="#2b1f1c"/><circle cx="23.2" cy="17.1" r="1.45" fill="#2b1f1c"/>`;
+  s += `<circle cx="16.35" cy="16.6" r=".55" fill="#fff"/><circle cx="22.75" cy="16.6" r=".55" fill="#fff"/>`;
+  s += `<path d="M20 18.4 q.8 1.6 0 2.2" fill="none" stroke="${shade(SKIN, 0.78)}" stroke-width=".8"/>`;
+  s += `<path d="M17.6 22 q2.4 2.2 4.8 0" fill="none" stroke="#7a3b34" stroke-width="1.1"/>`;
+  s += `<ellipse cx="13.6" cy="20.6" rx="1.9" ry="1.2" fill="#e08a7a" opacity=".33"/><ellipse cx="26.4" cy="20.6" rx="1.9" ry="1.2" fill="#e08a7a" opacity=".33"/>`;
+  if (look.beard !== 'none') s += `<path d="M11 18.4 C11.4 26.4 28.6 26.4 29 18.4 C27.4 23.2 25 24.6 20 24.6 C15 24.6 12.6 23.2 11 18.4Z" fill="${HAIR}" opacity="${look.beard === 'stubble' ? 0.3 : 0.92}"/>`;
+  // hair
   const hs = look.hairStyle;
-  if (hs === 'short') s += `<path d="M9 14 C9 2 31 2 31 14 C26 8 14 8 9 14Z" fill="${HAIR}"/>`;
-  if (hs === 'buzz') s += `<path d="M10 13 C10 4 30 4 30 13 C26 9 14 9 10 13Z" fill="${HAIR}" opacity="0.85"/>`;
-  if (hs === 'spiky') s += `<path d="M9 14 L10 4 L14 9 L17 1 L20 8 L24 1 L26 9 L30 4 L31 14 C26 9 14 9 9 14Z" fill="${HAIR}"/>`;
-  if (hs === 'curly') s += `<g fill="${HAIR}">${[[11, 10], [15, 6], [20, 5], [25, 6], [29, 10], [12, 14], [28, 14]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="4.2"/>`).join('')}</g>`;
-  if (hs === 'long') s += `<path d="M9 14 C9 2 31 2 31 14 C26 8 14 8 9 14Z" fill="${HAIR}"/><path d="M9 13 L7.5 30 L13 30 L12.5 14Z" fill="${HAIR}"/><path d="M31 13 L32.5 30 L27 30 L27.5 14Z" fill="${HAIR}"/>`;
-  if (look.beard !== 'none') s += `<g fill="${HAIR}" opacity="${look.beard === 'stubble' ? 0.35 : 1}"><path d="M9.5 17 C9.5 29 30.5 29 30.5 17 L29 17 C28 23.5 25 24.8 20 24.8 C15 24.8 12 23.5 11 17Z"/>${look.beard === 'full' ? '<path d="M15 20.3 Q20 18.8 25 20.3 Q20 22 15 20.3Z"/>' : ''}</g>`;
-  s += `<circle cx="16" cy="17" r="1.3" fill="${INK}"/><circle cx="24" cy="17" r="1.3" fill="${INK}"/><path d="M17 21.5 Q20 24 23 21.5" fill="none" stroke="${INK}" stroke-width="0.9" stroke-linecap="round"/>`;
-  if (face?.design === 'glasses' || (!face && look.glasses)) s += `<circle cx="16" cy="17" r="4" fill="none" stroke="${INK}" stroke-width="1"/><circle cx="24" cy="17" r="4" fill="none" stroke="${INK}" stroke-width="1"/>`;
-  if (face?.design === 'sun') s += `<rect x="11" y="13.5" width="8.5" height="6" rx="2" fill="${INK}"/><rect x="20.5" y="13.5" width="8.5" height="6" rx="2" fill="${INK}"/><line x1="19.5" y1="15" x2="20.5" y2="15" stroke="${INK}"/>`;
-  if (head?.design === 'cap') s += `<path d="M8.5 12 C9 -1 31 -1 31.5 12Z" fill="${head.color}" stroke="${INK}" stroke-width="1"/><rect x="20" y="9.5" width="17" height="3.4" rx="1.7" fill="${head.color}" stroke="${INK}" stroke-width="0.9"/>`;
-  if (head?.design === 'beanie') s += `<path d="M8.5 11 C8.5 -2 31.5 -2 31.5 11Z" fill="${head.color}" stroke="${INK}" stroke-width="1"/><rect x="8" y="9" width="24" height="4" rx="2" fill="${head.color}" stroke="${INK}" stroke-width="1"/><circle cx="20" cy="-0.5" r="2.4" fill="#fff" stroke="${INK}" stroke-width="0.8"/>`;
-  return s + '</g>';
+  const hairG = `url(#${uid}h)`;
+  if (hs === 'short') s += `<path d="M9.6 15.6 C9.2 6 15 3.2 20 3.2 C25 3.2 30.8 6 30.4 15.6 C29.6 10.6 27 8.4 23.6 8 C25.2 9.6 25.6 10.6 25.8 12 C23.4 9.2 18.4 8.4 15.4 10.4 C13.4 11.8 12.4 13.4 12.2 15.6 C11.4 14.4 10.6 13 9.6 15.6Z" fill="${hairG}"/>`;
+  if (hs === 'buzz') s += `<path d="M10.2 15 C10 7 15 4.4 20 4.4 C25 4.4 30 7 29.8 15 C28.6 11 26 9.2 23.4 8.8 C21.2 8.4 18.4 8.6 16.4 9.6 C13.8 10.8 12 12.6 10.2 15Z" fill="${HAIR}" opacity=".82"/>`;
+  if (hs === 'spiky') s += `<path d="M9.8 15 L11.4 5.4 L14.6 9.8 L17.2 2.2 L20 8.2 L23.4 2.6 L25.6 9.6 L29.4 5.6 L30.2 15 C27 10.4 25 9.4 20 9.4 C15.6 9.4 12.6 10.6 9.8 15Z" fill="${hairG}"/>`;
+  if (hs === 'curly') s += `<g fill="${hairG}">${[[11.4, 10.4, 4.2], [15.4, 6.4, 4.4], [20, 5, 4.6], [24.6, 6.4, 4.4], [28.6, 10.4, 4.2], [12, 14.6, 3.6], [28, 14.6, 3.6]].map(([x, y, r]) => `<circle cx="${x}" cy="${y}" r="${r}"/>`).join('')}</g>`;
+  if (hs === 'long') s += `<path d="M9.6 15.4 C9.2 6 15 3.2 20 3.2 C25 3.2 30.8 6 30.4 15.4 C29.6 10.4 27 8.2 23.6 7.8 C25.2 9.4 25.6 10.4 25.8 11.8 C23.4 9 18.4 8.2 15.4 10.2 C13.4 11.6 12.4 13.2 12.2 15.4Z" fill="${hairG}"/><path d="M10 14.6 C7.6 20 7.4 26 8.6 30.6 C10.4 30.8 12 30 12.8 28.6 C11.6 24 11.4 19 12 15.6Z" fill="${hairG}"/><path d="M30 14.6 C32.4 20 32.6 26 31.4 30.6 C29.6 30.8 28 30 27.2 28.6 C28.4 24 28.6 19 28 15.6Z" fill="${hairG}"/>`;
+  if (hs !== 'bald' && hs !== 'buzz') s += `<path d="M13.4 9.6 C16 6.4 21.6 5.6 25.4 8" fill="none" stroke="${hairLight}" stroke-width=".9" opacity=".75"/>`;
+  // glasses / cap / beanie / phones
+  if (face?.design === 'glasses' || (!face && look.glasses)) s += `<g fill="none" stroke="#2b2527" stroke-width=".9"><ellipse cx="16.6" cy="17" rx="3.4" ry="3.6" fill="#ffffff22"/><ellipse cx="23.4" cy="17" rx="3.4" ry="3.6" fill="#ffffff22"/><path d="M19.9 16.6 h.2M13.2 16.4 l-2.4-.8M26.8 16.4 l2.4-.8"/></g>`;
+  if (face?.design === 'sun') s += `<g fill="#1d1a1b" opacity=".92"><path d="M12.8 13.8 h7.6 a1.6 1.6 0 0 1 0 3.2 h-7.6 a1.6 1.6 0 0 1 0-3.2Z"/><path d="M20.6 13.8 h6.6 a1.6 1.6 0 0 1 0 3.2 h-6.6Z"/><path d="M20 14.6 h.9" stroke="#1d1a1b" stroke-width="1.2"/></g><path d="M13.6 14.6 q1.6-1 3.2 0" fill="none" stroke="#ffffff55" stroke-width=".7"/>`;
+  if (head?.design === 'cap') s += `<path d="M9.4 12.6 C9.4 3 30.6 3 30.6 12.6 C27 10.4 13 10.4 9.4 12.6Z" fill="${head.color}" stroke="#00000055" stroke-width=".7"/><path d="M9.6 12.4 C6.4 12.8 4.6 14.6 5 16.6 C8.6 16 12 14.6 13.4 13.2Z" fill="${shade(head.color, 0.85)}" stroke="#00000055" stroke-width=".7"/><path d="M12 8.4 C16 5.4 24 5.4 28 8.4" fill="none" stroke="#ffffff55" stroke-width=".9"/>`;
+  if (head?.design === 'beanie') s += `<path d="M9.4 12 C9.4 2.4 30.6 2.4 30.6 12 C27 9.6 13 9.6 9.4 12Z" fill="${head.color}" stroke="#00000055" stroke-width=".7"/><path d="M9 10.4 h22 a2 2 0 0 1 0 4 H9 a2 2 0 0 1 0-4Z" fill="${shade(head.color, 0.9)}" stroke="#00000055" stroke-width=".6"/><circle cx="20" cy="2.6" r="2.4" fill="#f4f1ea" stroke="#00000033" stroke-width=".5"/>`;
+  if (neck?.design === 'phones') s += `<path d="M8.4 17.6 C8.4 3.6 31.6 3.6 31.6 17.6" fill="none" stroke="${neck.color}" stroke-width="2.1"/><path d="M4.6 14.6 h5.2 v8.4 a2.6 2.6 0 0 1-5.2 0Z" fill="${neck.color}" stroke="#00000066" stroke-width=".6"/><path d="M30.2 14.6 h5.2 v8.4 a2.6 2.6 0 0 1-5.2 0Z" fill="${neck.color}" stroke="#00000066" stroke-width=".6"/>`;
+  return s + '</g></g>';
 }
+
 const pic = (p, w = 44) => p.photoV ? `<img class="pimg" src="/api/photo/${encodeURIComponent(p.username)}?v=${p.photoV}" alt="" width="${w}" height="${w}" style="width:${w}px;height:${w}px">` : avatar(p.equip, p.look, w);
 const avatar = (equip, look, w = 120) => `<svg viewBox="-8 -8 56 76" role="img" aria-label="شكل الشخصية" style="width:${w}px;height:auto">${character(equip, look)}</svg>`;
 const clothPreview = (c, look) => `<svg viewBox="-6 -6 52 70" role="img" aria-label="${esc(c.name)}" style="width:100%;max-width:92px;height:auto;display:block;margin:0 auto">${character({ [c.slot]: c.id }, look)}</svg>`;
@@ -130,7 +183,28 @@ function room(owned, equip, look) {
 // ---------- shared pieces ----------
 const infoBtn = k => `<button class="infobtn" type="button" data-action="info" data-k="${k}" aria-expanded="${S.ui.info === k}" aria-label="معلومات">i</button>`;
 const infoNote = (k, txt) => (S.ui.info === k ? `<p class="note">${txt}</p>` : '');
-const priceTag = (price, ok) => `<span class="tag${ok ? '' : ' lock'}">${ar(price)} دولار${ok ? '' : ' 🔒'}</span>`;
+// Inline SVG art so nothing depends on an emoji font on the device.
+const FOOD_ICON = {
+  bread: '<path d="M4 12c0-3 2.2-5 8-5s8 2 8 5c0 1.3-.9 2.1-2 2.1v4.4a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1v-4.4c-1.1 0-2-.8-2-2.1Z" fill="#e8c07a" stroke="#8a5a2b" stroke-width="1.3"/><path d="M9 9.6l1 2.8M13.2 9.2l1 2.8" stroke="#8a5a2b" stroke-width="1.1"/>',
+  juice: '<path d="M8 7h8l-1 12a2 2 0 0 1-2 1.8h-2A2 2 0 0 1 9 19L8 7Z" fill="#f6a13c" stroke="#b56a17" stroke-width="1.3"/><path d="M7.4 10.5h9.2" stroke="#b56a17" stroke-width="1.1"/><path d="M13 7V3.5" stroke="#b56a17" stroke-width="1.3"/>',
+  foul: '<path d="M3.5 12h17c0 4-3.8 7-8.5 7s-8.5-3-8.5-7Z" fill="#b07a4e" stroke="#6f4a2a" stroke-width="1.3"/><circle cx="9" cy="10" r="1.6" fill="#7d4f2c"/><circle cx="13" cy="9.4" r="1.6" fill="#7d4f2c"/><circle cx="16" cy="10.4" r="1.4" fill="#7d4f2c"/>',
+  falafel: '<circle cx="9" cy="14" r="4" fill="#c98b3f" stroke="#7d4f1f" stroke-width="1.3"/><circle cx="15.4" cy="13.2" r="3.4" fill="#d59a4c" stroke="#7d4f1f" stroke-width="1.2"/><circle cx="12.4" cy="8.6" r="3" fill="#c98b3f" stroke="#7d4f1f" stroke-width="1.2"/>',
+  fruit: '<path d="M12 8c3 0 5 2.2 5 5.2 0 3.4-2.6 6.3-5 6.3s-5-2.9-5-6.3C7 10.2 9 8 12 8Z" fill="#d9434e" stroke="#8f2029" stroke-width="1.3"/><path d="M12 8c0-2 1-3.2 3-3.6" stroke="#4c8a5b" stroke-width="1.4"/><path d="M14.5 5.2c1.8-.8 3 .2 3.2 1.8-1.8.8-3-.2-3.2-1.8Z" fill="#4c8a5b"/>',
+  eggs: '<ellipse cx="12" cy="13.5" rx="8" ry="6" fill="#fffdf6" stroke="#d8cfae" stroke-width="1.3"/><circle cx="12" cy="13.2" r="3" fill="#f5c24a" stroke="#c9971f" stroke-width="1.2"/>',
+  sweet: '<path d="M5 19h14v-6H5v6Z" fill="#f0d5a8" stroke="#a9834a" stroke-width="1.3"/><path d="M5 13c1.6 0 1.6-1.6 3.2-1.6S9.8 13 11.4 13s1.6-1.6 3.2-1.6S16.2 13 17.8 13s1.6-1.6 1.6-1.6V9H5v4Z" fill="#ee9db8" stroke="#b5637d" stroke-width="1.2"/><circle cx="12" cy="6.4" r="1.6" fill="#d9434e"/>',
+  soup: '<path d="M4 12h16c0 4-3.6 6.8-8 6.8S4 16 4 12Z" fill="#e8e2d6" stroke="#8d8478" stroke-width="1.3"/><path d="M9 8.5c0-1.4 1.2-1.8 1.2-3M13.4 8.5c0-1.4 1.2-1.8 1.2-3" stroke="#b9b1a3" stroke-width="1.3"/>',
+  molokhia: '<path d="M4.5 11h15v3.5c0 2.4-3.4 4.2-7.5 4.2S4.5 16.9 4.5 14.5V11Z" fill="#3f7a45" stroke="#28522c" stroke-width="1.3"/><path d="M7 11c1.4-2.4 3-3.6 5-3.6s3.6 1.2 5 3.6" fill="#4c8a5b" stroke="#28522c" stroke-width="1.2"/>',
+  koshary: '<path d="M4 11.5h16c0 4.2-3.6 7.2-8 7.2s-8-3-8-7.2Z" fill="#e7d6b4" stroke="#9a8355" stroke-width="1.3"/><circle cx="9" cy="13.6" r="1.2" fill="#b8593a"/><circle cx="13" cy="14.4" r="1.2" fill="#b8593a"/><circle cx="15.6" cy="12.8" r="1.1" fill="#b8593a"/><circle cx="11" cy="11.9" r="1.1" fill="#d9a441"/>',
+  chicken: '<path d="M14.6 4.4a4.6 4.6 0 0 1 3 7.9l-2.3 2.3 1.3 1.3a1.6 1.6 0 0 1-2.3 2.3l-1.3-1.3-2.3 2.3a4.6 4.6 0 1 1-3-7.9l6.9-6.9Z" fill="#d99a5b" stroke="#8a5a2b" stroke-width="1.3"/><circle cx="8.6" cy="15.4" r="1.2" fill="#f0d5b0"/>',
+  fish: '<path d="M3.5 12c3-4 6.4-5.4 10-4 2.2.9 4 2.2 6 4-2 1.8-3.8 3.1-6 4-3.6 1.4-7 0-10-4Z" fill="#9ec6e0" stroke="#4a7c9b" stroke-width="1.3"/><circle cx="8.4" cy="11.2" r="1.1" fill="#25404f"/>',
+  pizza: '<path d="M12 3.5 20 19H4L12 3.5Z" fill="#f2cf7a" stroke="#b58a2c" stroke-width="1.3"/><path d="M7.4 15.4h9.2" stroke="#b58a2c" stroke-width="1.1"/><circle cx="10.6" cy="12" r="1.3" fill="#d9434e"/><circle cx="13.8" cy="14" r="1.3" fill="#d9434e"/>',
+  meat: '<path d="M6 8.5C6 6 8.4 4.5 11 5c2.4.5 3.4 2 5.6 2.6 2 .6 3.4 2 3.4 4.2 0 3.6-3.4 6.7-7.6 6.7C7.8 18.5 6 15 6 11.6V8.5Z" fill="#a8553f" stroke="#6d2c1e" stroke-width="1.3"/><path d="M9.6 9.4c1.2-1 2.6-1.2 3.8-.6" stroke="#e0b3a3" stroke-width="1.2"/>',
+};
+const SVG_PERSON = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8.5" r="3.4"/><path d="M5 20c0-3.6 3.1-6 7-6s7 2.4 7 6"/></svg>';
+const SVG_LOCK = '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="vertical-align:-1px"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8.5 11V8a3.5 3.5 0 0 1 7 0v3"/></svg>';
+const SVG_CHECK = '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-1px"><path d="M4.5 12.5l4.5 4.5L19.5 6.5"/></svg>';
+const dotLive = '<span class="dotlive" aria-hidden="true"></span>';
+const priceTag = (price, ok) => `<span class="tag${ok ? '' : ' lock'}">${ar(price)} دولار${ok ? '' : ' ' + SVG_LOCK}</span>`;
 const choices = (label, key, opts, cur) => `<label class="f">${label}</label><div class="choices">${opts.map(o => `<button type="button" data-action="look" data-k="${key}" data-v="${esc(o.value)}" aria-pressed="${cur === o.value}">${esc(o.label)}</button>`).join('')}</div>`;
 const row = (name, detail, val, on) => `<div class="row"><div class="main"><b>${esc(name)}</b>${detail ? `<span class="note">${esc(detail)}</span>` : ''}</div><div class="val${on ? ' on' : ''}">${esc(val)}</div></div>`;
 function logHtml(v) {
@@ -149,7 +223,7 @@ function logHtml(v) {
 const petBlock = v => {
   const p = v.pet, T = S.cat.FOOD_TARGET;
   return `<div class="bar hp" role="progressbar" aria-label="صحة الشخصية" aria-valuenow="${p.health}" aria-valuemin="0" aria-valuemax="100"><div style="width:${p.health}%"></div></div>
-  <div class="mini"><span>صحة ${ar(p.health)}/١٠٠</span><span>${p.fedToday ? 'شبعت النهاردة ✓' : `أكل ${ar(p.foodToday)}/${ar(T)}`}</span></div>
+  <div class="mini"><span>صحة ${ar(p.health)}/١٠٠</span><span>${p.fedToday ? 'شبعت النهاردة' : `أكل ${ar(p.foodToday)}/${ar(T)}`}</span></div>
   ${p.strikes >= 1 ? '<div class="callout danger"><b>الشخصية جعانة!</b>كلّمها النهاردة.</div>' : ''}
   ${p.resets > 0 && p.lastReset === v.today ? '<div class="callout danger"><b>الشخصية ماتت</b>وبدأت من صفر.</div>' : ''}`;
 };
@@ -272,9 +346,9 @@ function characterPage() {
     ${infoBtn('glasses')}${infoNote('glasses', 'النضارة اللي بتشتريها من المحل بتظهر لو لبستها.')}</section>
   <section class="card"><h2>الأكل ${infoBtn('food')}</h2>${petBlock(v)}
     ${infoNote('food', `كل يوم لازم الشخصية تاكل بـ${ar(cat.FOOD_TARGET)} دولار على الأقل. لو يومين عدوا من غير أكل، بتموت ويتمسح اللي اشتريته وفلوسك.`)}
-    <div class="grid tight">${cat.foods.map(f => { const [emo, ...rest] = f.name.split(' '); const nm = rest.join(' '); const can = !fed && bal >= f.price; return `<div class="item sm"><div class="emo">${emo}</div><strong>${esc(nm)}</strong>${priceTag(f.price, can)}<button class="small ${can ? 'primary' : ''}" data-action="feed" data-id="${f.id}" ${can ? '' : 'disabled'}>${fed ? 'شبعت' : can ? 'أكّل' : 'ناقص'}</button></div>`; }).join('')}</div></section>
+    <div class="grid tight">${cat.foods.map(f => { const nm = f.name.split(' ').slice(1).join(' ') || f.name; const can = !fed && bal >= f.price; return `<div class="item sm"><div class="emo">${FOOD_ICON[f.id] || ''}</div><strong>${esc(nm)}</strong>${priceTag(f.price, can)}<button class="small ${can ? 'primary' : ''}" data-action="feed" data-id="${f.id}" ${can ? '' : 'disabled'}>${fed ? 'شبعت' : can ? 'أكّل' : 'ناقص'}</button></div>`; }).join('')}</div></section>
   <section class="card"><h2>الأوضة والأثاث</h2>${room(v.owned, v.equip, v.look)}
-    <div class="grid tight">${cat.furniture.map(it => { const has = own(it.id), can = bal >= it.price; return `<div class="item sm"><strong>${esc(it.name)}</strong>${has ? '<span class="tag ok">✓ معاك</span>' : priceTag(it.price, can)}${has ? '' : `<button class="small ${can ? 'primary' : ''}" data-action="buy" data-id="${it.id}" ${can ? '' : 'disabled'}>${can ? 'اشتري' : 'ناقص'}</button>`}</div>`; }).join('')}</div></section>
+    <div class="grid tight">${cat.furniture.map(it => { const has = own(it.id), can = bal >= it.price; return `<div class="item sm"><strong>${esc(it.name)}</strong>${has ? `<span class="tag ok">${SVG_CHECK} معاك</span>` : priceTag(it.price, can)}${has ? '' : `<button class="small ${can ? 'primary' : ''}" data-action="buy" data-id="${it.id}" ${can ? '' : 'disabled'}>${can ? 'اشتري' : 'ناقص'}</button>`}</div>`; }).join('')}</div></section>
   <section class="card"><h2>محل اللبس ${infoBtn('shop')}</h2>${infoNote('shop', 'اشتري بالدولارات، وبعدين «البس» أو «اقلع».')}
     <div class="choices">${cat.slots.map(x => `<button data-action="slot" data-v="${x.value}" aria-pressed="${U.slot === x.value}">${x.label}</button>`).join('')}</div>
     <div class="grid">${cat.clothes.filter(c => c.slot === U.slot).map(c => {
@@ -307,7 +381,7 @@ function wardrobePage() {
     <div class="actions"><a class="btn primary" href="/character" data-link>المحل والأوضة</a></div>${infoNote('money', moneyLines(v))}</section>${groups}`;
 }
 function logPage() { return `<section class="card"><h2>السجل</h2>${logHtml(S.view)}</section>`; }
-const peopleListHtml = P => !P ? '<p class="note">جاري التحميل…</p>' : P.short ? '<p class="note">اكتب حرفين على الأقل من الاسم أو اسم المستخدم.</p>' : (P.results.length ? P.results.map(p => `<div class="prow"><a class="person" href="/u/${encodeURIComponent(p.username)}" data-link>${pic(p, 44)}<div class="main"><b>${esc(p.displayName)}${p.running ? ' 🟢' : ''}</b>${p.running ? `<span class="note live-line">🟢 بيذاكر دلوقتي${p.subject ? ': ' + esc(p.subject) : ''} · ${liveEl(p.since)}</span>` : ''}<span class="note">@${esc(p.username)}</span></div></a>${p.friend && p.friend !== 'self' ? `<div class="pact">${friendBtns(p.username, p.friend)}</div>` : ''}</div>`).join('') : '<p class="note">مفيش حد بالاسم ده.</p>');
+const peopleListHtml = P => !P ? '<p class="note">جاري التحميل…</p>' : P.short ? '<p class="note">اكتب حرفين على الأقل من الاسم أو اسم المستخدم.</p>' : (P.results.length ? P.results.map(p => `<div class="prow"><a class="person" href="/u/${encodeURIComponent(p.username)}" data-link>${pic(p, 44)}<div class="main"><b>${esc(p.displayName)}</b>${p.running ? `<span class="note live-line">${dotLive}بيذاكر دلوقتي${p.subject ? ': ' + esc(p.subject) : ''} · ${liveEl(p.since)}</span>` : ''}<span class="note">@${esc(p.username)}</span></div></a>${p.friend && p.friend !== 'self' ? `<div class="pact">${friendBtns(p.username, p.friend)}</div>` : ''}</div>`).join('') : '<p class="note">مفيش حد بالاسم ده.</p>');
 function peoplePage() {
   const U = S.ui, P = U.people;
   if (!S.view) return `<section class="card"><h2>دوّر على حد</h2><p>سجّل دخول عشان تدوّر على ناس وتضيفهم.</p><a class="btn primary" href="/" data-link>دخول</a></section>`;
@@ -323,7 +397,7 @@ function profilePage() {
   return `<section class="card">${v.user.photoV ? `<div class="bigpic"><img class="pimg" src="/api/photo/${encodeURIComponent(v.user.username)}?v=${v.user.photoV}" alt="" width="110" height="110"></div>` : ''}<h2>${esc(v.user.displayName)}</h2><p class="note">@${esc(v.user.username)}${v.isMe ? ' (ده ملفك)' : ''}</p>
     <div class="callout public"><b>ملف عام</b>أي حد معاه اللينك يقدر يشوف الصفحة دي. اللي ظاهر هنا: الساعات والمواضيع والأيام والسجل والشخصية واللبس والأثاث والفلوس.</div>
     ${v.friend && v.friend !== 'self' ? `<div class="actions friendbar">${friendBtns(v.user.username, v.friend, true)}</div>` : ''}
-    ${run ? `<p class="note live-line">🟢 بيذاكر دلوقتي: <strong>${esc(subjName(run.subject))}</strong> · ${liveEl(run.since)}</p>` : ''}
+    ${run ? `<p class="note live-line">${dotLive}بيذاكر دلوقتي: <strong>${esc(subjName(run.subject))}</strong> · ${liveEl(run.since)}</p>` : ''}
     <div class="stats"><div class="stat"><b>${hoursText(v.allMs)}</b>إجمالي المذاكرة</div><div class="stat"><b>${ar(v.studiedDays)}</b>يوم ذاكره</div><div class="stat"><b>${hoursText(v.week.ms)}</b>الأسبوع ده</div><div class="stat"><b>${hoursText(v.todayMs)}</b>النهارده</div></div>
     ${streakBar(v, 'profile')}
     ${v.isMe ? '<div class="actions"><a class="btn primary" href="/wardrobe" data-link>دولاب الشخصية</a></div>' : ''}</section>
@@ -370,7 +444,7 @@ function accountPage() {
 
 // ----- groups -----
 const liveEl = since => `<b class="live" dir="ltr" data-since="${since}">${clock(Math.max(0, Date.now() + (S.skew || 0) - since))}</b>`;
-const statusHtml = m => m.studying ? `🟢 بيذاكر دلوقتي${m.subject ? ': ' + esc(m.subject) : ''} · ${liveEl(m.since)}` : 'مش بيذاكر دلوقتي';
+const statusHtml = m => m.studying ? `${dotLive}بيذاكر دلوقتي${m.subject ? ': ' + esc(m.subject) : ''} · ${liveEl(m.since)}` : 'مش بيذاكر دلوقتي';
 const memHM = ms => { const m = Math.floor(ms / 60000); return `${ar(Math.floor(m / 60))}:${ar(String(m % 60).padStart(2, '0'))}`; };
 function membersHtml(ms) {
   return ms.slice().sort((a, b) => (b.studying - a.studying) || (b.todayMs - a.todayMs)).map(m => `<a class="mrow${m.studying ? ' on' : ''}" href="/u/${encodeURIComponent(m.username)}" data-link>${pic(m, 40)}<div class="mmain"><b>${esc(m.displayName)}</b><span class="mst">${m.studying ? `<i class="dot"></i>بيذاكر${m.subject ? ' ' + esc(m.subject) : ''} · ${liveEl(m.since)}` : 'مش بيذاكر دلوقتي'}</span></div><div class="mstats"><span><em>النهارده</em><b>${memHM(m.todayMs)}</b></span><span><em>الأسبوع</em><b>${memHM(m.weekMs)}</b></span></div></a>`).join('');
@@ -1095,7 +1169,7 @@ function friendBtns(u, state, full) {
   if (state === 'friends') return `<a class="btn small" href="/m/${encodeURIComponent(u)}" data-link>رسالة</a>${full ? `<button class="small ghost" data-action="fr-remove" data-sure="1" data-u="${e}">شيل من الأصحاب</button>` : ''}`;
   return '';
 }
-const avatarOf = p => p.photoV ? `<img class="pimg" src="/api/photo/${encodeURIComponent(p.username)}?v=${p.photoV}" alt="" width="44" height="44" style="width:44px;height:44px">` : (p.equip && p.look ? `<span class="pimg ava44" aria-hidden="true">${avatar(p.equip, p.look, 44)}</span>` : `<div class="pimg ph s44" aria-hidden="true">👤</div>`);
+const avatarOf = p => p.photoV ? `<img class="pimg" src="/api/photo/${encodeURIComponent(p.username)}?v=${p.photoV}" alt="" width="44" height="44" style="width:44px;height:44px">` : (p.equip && p.look ? `<span class="pimg ava44" aria-hidden="true">${avatar(p.equip, p.look, 44)}</span>` : `<div class="pimg ph s44" aria-hidden="true">${SVG_PERSON}</div>`);
 async function adminReload() {
   try { S.ui.admin = await api('GET', '/api/admin/users' + (S.ui.adminQ ? `?q=${encodeURIComponent(S.ui.adminQ)}` : '')); } catch (e) { toast(e.message, true); }
   if (S.route.name === 'admin') render();
