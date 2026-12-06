@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { openDb } from './db.js';
 import { createPush } from './push.js';
 import { catalog, clothes, furniture, foods, lookOptions, defaultLook, FOOD_TARGET } from './catalog.js';
+import { readNotesImage } from './vision.js';
 import { dayKey, keyAdd, weekStartKey, weekEndKey, noonOf, split, nextBoundary, validTz, streakStats, streakTier, hourIn, energyOf, makeQuestions } from './logic.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -999,6 +1000,23 @@ export async function createApp(db) {
     const title = String(req.body?.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 80) || text.slice(0, 40);
     const [row] = await db.query('INSERT INTO quizzes (user_id, title, source, questions, created_at) VALUES ($1,$2,$3,$4,$5) RETURNING id', [uid, title, text, JSON.stringify(qs), clock()]);
     res.json({ id: Number(row.id), title, count: qs.length, now: clock() });
+  }));
+  app.post('/api/quiz/photo', wrap(async (req, res) => {
+    const uid = await needUser(req);
+    limit(`quizphoto:${uid}`, 6, 60000);
+    const count = Math.max(3, Math.min(20, Number(req.body?.count) || 8));
+    let out;
+    try { out = await (app.locals.readImage || readNotesImage)(req.body?.photo, { count }); }
+    catch (e) {
+      if (e.code === 'NO_KEY') throw new HttpError(503, 'قراءة الصور مش متفعلة لسه.');
+      if (e.code === 'BAD_IMAGE') throw bad('الصورة مش مقروءة. اختار صورة JPG أو PNG.');
+      if (e.code === 'BUSY') throw new HttpError(429, 'قراءة الصور مشغولة دلوقتي. جرب بعد دقيقة.');
+      throw new HttpError(502, 'معرفتش أقرأ الصورة دي. جرب صورة أوضح.');
+    }
+    if (out.questions.length < 2) throw bad('معرفتش ألاقي كلام كفاية في الصورة. صوّر الصفحة أقرب وأوضح.');
+    const title = String(req.body?.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 80) || out.title || 'كويز من صورة';
+    const [row] = await db.query('INSERT INTO quizzes (user_id, title, source, questions, created_at) VALUES ($1,$2,$3,$4,$5) RETURNING id', [uid, title, out.text || '(صورة)', JSON.stringify(out.questions), clock()]);
+    res.json({ id: Number(row.id), title, count: out.questions.length, now: clock() });
   }));
   app.get('/api/quiz/:id', wrap(async (req, res) => {
     const uid = await needUser(req);
