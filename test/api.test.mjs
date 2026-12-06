@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 process.env.PGLITE_DIR = 'memory'; process.env.REGISTER_LIMIT_PER_HOUR = '1000';
 process.env.VAPID_PUBLIC_KEY = 'BTestPublicKeyForTestsOnly'; process.env.VAPID_PRIVATE_KEY = 'test-private-key';
+process.env.OWNER_USERNAMES = 'adminboss';
 process.env.PUSH_DRY = '1'; // never talk to a real push service from tests
 const { openDb } = await import('../db.js');
 const { createApp, setSkew } = await import('../server.js');
@@ -496,13 +497,10 @@ test('admin: block, unblock, roles, force logout, protected account', async () =
   const boss = await reg('adminboss');
   const victim = await reg('victim1');
   const other = await reg('victim2');
-  // not an admin yet
-  assert.equal((await boss.get('/api/admin/users')).status, 403);
-  assert.equal((await boss.post('/api/admin/block', { username: 'victim1' })).status, 403);
-  // promote through the database, the same way the live grant is done
-  await db.query('UPDATE users SET is_admin = TRUE WHERE username = $1', ['adminboss']);
+  // the owner is admin without any database change
   const me = await boss.get('/api/me');
   assert.equal(me.json.view.user.admin, true);
+  assert.equal(me.json.view.user.owner, true);
 
   let r = await boss.get('/api/admin/users');
   assert.equal(r.status, 200);
@@ -515,7 +513,7 @@ test('admin: block, unblock, roles, force logout, protected account', async () =
   assert.deepEqual(r.json.users.map(u => u.username), ['victim1']);
 
   // guards
-  assert.equal((await boss.post('/api/admin/block', { username: 'adminboss' })).status, 400); // self
+  assert.equal((await boss.post('/api/admin/block', { username: 'adminboss' })).status, 403); // owner
   assert.equal((await boss.post('/api/admin/block', { username: 'ahmed' })).status, 400); // protected
   assert.equal((await boss.post('/api/admin/block', { username: 'nosuchuser' })).status, 404);
 
@@ -537,7 +535,7 @@ test('admin: block, unblock, roles, force logout, protected account', async () =
   assert.equal((await new Client().post('/api/login', { username: 'victim1', password: 'password123' })).status, 200);
 
   // roles: can't demote yourself, can't drop the last admin, can promote and demote others
-  assert.equal((await boss.post('/api/admin/role', { username: 'adminboss', admin: false })).status, 400);
+  assert.equal((await boss.post('/api/admin/role', { username: 'adminboss', admin: false })).status, 403);
   r = await boss.post('/api/admin/role', { username: 'victim2', admin: true });
   assert.equal(r.status, 200);
   assert.equal((await boss.post('/api/admin/block', { username: 'victim2' })).status, 400); // admins can't be blocked
@@ -550,7 +548,38 @@ test('admin: block, unblock, roles, force logout, protected account', async () =
   assert.equal(r.status, 200);
   assert.equal((await other.get('/api/me')).status, 401);
 
-  await db.query('UPDATE users SET is_admin = FALSE WHERE username = $1', ['adminboss']);
+});
+
+test('owner is the only one who can use admin powers; nobody can touch the owner', async () => {
+  const owner = new Client();
+  assert.equal((await owner.post('/api/login', { username: 'adminboss', password: 'password123' })).status, 200);
+  const deputy = await reg('deputy1');
+  const rando = await reg('rando1');
+  // a database-made admin still gets nothing: every admin endpoint is owner-only
+  await db.query('UPDATE users SET is_admin = TRUE WHERE username = $1', ['deputy1']);
+  const dv = await deputy.get('/api/me');
+  assert.equal(dv.json.view.user.owner, false);
+  for (const c of [deputy, rando, new Client()]) {
+    const bad = (await c.get('/api/admin/users')).status;
+    assert.ok(bad === 403 || bad === 401, 'list ' + bad);
+    for (const [u, b] of [['block', { username: 'rando1' }], ['unblock', { username: 'rando1' }], ['role', { username: 'rando1', admin: true }], ['logout', { username: 'rando1' }]]) {
+      const st = (await c.post('/api/admin/' + u, b)).status;
+      assert.ok(st === 403 || st === 401, u + ' ' + st);
+    }
+  }
+  // nobody, not even an admin, can touch the owner
+  for (const c of [deputy, rando]) {
+    assert.equal((await c.post('/api/admin/role', { username: 'adminboss', admin: false })).status, 403);
+    assert.equal((await c.post('/api/admin/block', { username: 'adminboss' })).status, 403);
+    assert.equal((await c.post('/api/admin/logout', { username: 'adminboss' })).status, 403);
+  }
+  // the owner is not touched by their own mistakes either
+  assert.equal((await owner.post('/api/admin/role', { username: 'adminboss', admin: false })).status, 403);
+  assert.equal((await owner.post('/api/admin/block', { username: 'adminboss' })).status, 403);
+  assert.equal((await owner.get('/api/me')).json.view.user.admin, true);
+  // and the owner can still do everything
+  assert.equal((await owner.post('/api/admin/role', { username: 'rando1', admin: true })).status, 200);
+  assert.equal((await owner.post('/api/admin/role', { username: 'rando1', admin: false })).status, 200);
 });
 
 test('voice notes from iPhone Safari: mp4 is accepted, stored and served with ranges', async () => {
