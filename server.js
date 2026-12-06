@@ -1166,7 +1166,7 @@ export async function createApp(db) {
     await db.query('DELETE FROM auth_tokens WHERE user_id = $1', [u.id]);
     res.json({ ok: true, message: 'طلعناه من كل الأجهزة.' });
   }));
-  app.get(['/', '/character', '/log', '/people', '/account', '/groups', '/friends', '/m/:name', '/g/:id', '/g/:id/chat', '/join/:code', '/u/:name', '/admin'], (req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.sendFile(path.join(__dirname, 'public', 'index.html')); });
+  app.get(['/', '/character', '/log', '/people', '/account', '/tasks', '/groups', '/friends', '/m/:name', '/g/:id', '/g/:id/chat', '/join/:code', '/u/:name', '/admin'], (req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.sendFile(path.join(__dirname, 'public', 'index.html')); });
   app.use('/api', (req, res) => res.status(404).json({ error: 'مش موجود.' }));
   app.use((err, req, res, next) => {
     if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
