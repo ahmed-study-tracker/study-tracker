@@ -928,3 +928,57 @@ test('quiz: text engine, photo route (stubbed Gemini), fallbacks', async () => {
   assert.deepEqual(cleanQuestions([{ q: 'x', options: ['a', 'a', 'b', 'c'], answer: 0 }, { q: 'x', options: ['a', 'b', 'c', 'd'], answer: 9 }]), []);
   if (saved) process.env.GEMINI_API_KEY = saved;
 });
+
+test('character in danger: pushes at 11, 18 and 23 only while it can still die', async () => {
+  setSkew(0);
+  const petPushes = () => pushSent.filter(p => p.payload && p.payload.tag === 'pet-danger');
+  const hourNow = () => +new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', hour: '2-digit', hourCycle: 'h23' }).format(Date.now());
+  const at = h => { setSkew(0); setSkew((h - hourNow()) * 3600000); };
+  const hurt = async name => {
+    const c = await reg(name);
+    await c.post('/api/push/subscribe', { endpoint: 'https://push.example.com/' + name, keys: { p256dh: 'k' + name, auth: 'a' + name } });
+    await c.get('/api/me');
+    const [{ id }] = await db.query('SELECT id FROM users WHERE username = $1', [name]);
+    const [row] = await db.query('SELECT data FROM user_state WHERE user_id = $1', [id]);
+    const st = JSON.parse(row.data); st.pet.strikes = 1; st.pet.health = 50;
+    await db.query('UPDATE user_state SET data = $2 WHERE user_id = $1', [id, JSON.stringify(st)]);
+    return c;
+  };
+  const a = await hurt('petdie1');
+  const ok = await reg('petok1');
+  await ok.post('/api/push/subscribe', { endpoint: 'https://push.example.com/petok1', keys: { p256dh: 'kok', auth: 'aok' } });
+  const fedUser = await hurt('petfed1');
+  at(15); // not a slot hour
+  pushSent.length = 0;
+  await app.locals.sweepPetDanger();
+  assert.equal(petPushes().length, 0, 'no push outside the three hours');
+  at(11);
+  await fedUser.post('/api/manual', { hours: 2, minutes: 0, dayOffset: 0 });
+  for (const fid of ['meat', 'chicken', 'bread']) { const r = await fedUser.post('/api/feed', { id: fid }); if (r.json && r.json.view && r.json.view.pet.fedToday) break; }
+  await app.locals.sweepPetDanger();
+  const first = petPushes().filter(p => p.ids.length === 1);
+  assert.equal(first.length, 1, 'only the character that can still die is warned (the fed one and the healthy one are not)');
+  const ids = new Set(first.map(p => p.ids[0]));
+  const [{ id: idA }] = await db.query('SELECT id FROM users WHERE username = $1', ['petdie1']);
+  const [{ id: idOk }] = await db.query('SELECT id FROM users WHERE username = $1', ['petok1']);
+  assert.ok(ids.has(idA), 'the character that can die is warned');
+  assert.ok(!ids.has(idOk), 'a healthy character is not warned');
+  assert.equal(first.find(p => p.ids[0] === idA).payload.url, '/character');
+  const n11 = petPushes().length;
+  await app.locals.sweepPetDanger();
+  assert.equal(petPushes().length, n11, 'same slot never repeats');
+  at(18);
+  await app.locals.sweepPetDanger();
+  assert.ok(petPushes().filter(p => p.ids[0] === idA).length === 2, 'second push at 18:00');
+  at(23);
+  await app.locals.sweepPetDanger();
+  assert.ok(petPushes().filter(p => p.ids[0] === idA).length === 3, 'third push at 23:00');
+  // notifications off: nothing
+  await a.post('/api/push/settings', { on: false });
+  setSkew(0); setSkew(24 * 3600000 + (11 - hourNow()) * 3600000);
+  const mine = () => petPushes().filter(p => p.ids[0] === idA).length;
+  const before = mine();
+  await app.locals.sweepPetDanger();
+  assert.equal(mine(), before, 'notifications off means no push');
+  setSkew(0);
+});
