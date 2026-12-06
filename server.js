@@ -91,7 +91,7 @@ function closeDays(state, today, days) {
 }
 
 async function loadUser(q, userId, now) {
-  const [u] = await q('SELECT id, username, display_name, tz, created_at, photo_v, is_admin FROM users WHERE id = $1', [userId]);
+  const [u] = await q('SELECT id, username, display_name, tz, created_at, photo_v, is_admin, streak_seed_day FROM users WHERE id = $1', [userId]);
   if (!u) return null;
   const tz = validTz(u.tz) ? u.tz : DEFAULT_TZ;
   const today = dayKey(now, tz);
@@ -102,7 +102,7 @@ async function loadUser(q, userId, now) {
   const days = await dayMap(q, userId);
   addLive(days, state, now, tz);
   if (closeDays(state, today, days)) dirty = true;
-  const streak = streakStats(days, today, state.target * 3600000);
+  const streak = streakStats(days, today, state.target * 3600000, u.streak_seed_day);
   if (!(Number(state.streakBest) >= streak.best)) { state.streakBest = streak.best; dirty = true; }
   if (dirty) await q(`INSERT INTO user_state (user_id, data) VALUES ($1, $2) ON CONFLICT (user_id) DO UPDATE SET data = EXCLUDED.data`, [userId, JSON.stringify(state)]);
   return { q, user: u, tz, today, now, state, days, streak, id: userId };
@@ -895,7 +895,7 @@ export async function createApp(db) {
   async function sweepStreak() {
     try {
       const now = clock();
-      const rows = await db.query(`SELECT u.id, u.tz, u.streak_nudge_day, s.data FROM users u JOIN user_state s ON s.user_id = u.id WHERE u.push_enabled = TRUE AND u.blocked_at IS NULL AND EXISTS (SELECT 1 FROM push_subs p WHERE p.user_id = u.id)`);
+      const rows = await db.query(`SELECT u.id, u.tz, u.streak_nudge_day, u.streak_seed_day, s.data FROM users u JOIN user_state s ON s.user_id = u.id WHERE u.push_enabled = TRUE AND u.blocked_at IS NULL AND EXISTS (SELECT 1 FROM push_subs p WHERE p.user_id = u.id)`);
       for (const r of rows) {
         const tz = validTz(r.tz) ? r.tz : DEFAULT_TZ;
         if (hourIn(now, tz) < STREAK_HOUR) continue;
@@ -905,7 +905,7 @@ export async function createApp(db) {
         try { state = JSON.parse(r.data); } catch { continue; }
         const days = await dayMap((sql, p) => db.query(sql, p), r.id);
         addLive(days, state, now, tz);
-        const st = streakStats(days, today, (Number(state.target) || 0) * 3600000);
+        const st = streakStats(days, today, (Number(state.target) || 0) * 3600000, r.streak_seed_day);
         await db.query('UPDATE users SET streak_nudge_day = $2 WHERE id = $1', [r.id, today]);
         if (st.current < 1 || st.todayReached) continue;
         await push.send([r.id], {
