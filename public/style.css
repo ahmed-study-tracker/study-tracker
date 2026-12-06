@@ -224,3 +224,10 @@ nav.tabs a { font-size:13px; }
 .editform input { flex: 1; min-width: 0; }
 .editform button { min-height: 36px; padding: 4px 10px; }
 .msg .meta button { min-height: 28px; padding: 2px 8px; }
+
+/* ---------- floating ChatGPT button (not in the bottom bar) ---------- */
+#app { padding-bottom:140px; }
+.fab { position:fixed; bottom:calc(72px + env(safe-area-inset-bottom)); inset-inline-end:14px; z-index:8; width:54px; height:54px; border-radius:50%; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:0; text-decoration:none; color:#fff; background:linear-gradient(135deg,#06b6d4,#7c3aed); border:1px solid rgba(255,255,255,.28); box-shadow:0 0 20px rgba(34,211,238,.45), 0 8px 22px rgba(0,0,0,.5); -webkit-tap-highlight-color:transparent; transition:transform .15s ease; }
+.fab b { font-size:9px; font-weight:700; letter-spacing:.08em; line-height:1; margin-top:1px; }
+.fab:active { transform:scale(.93); }
+.fab:focus-visible { outline:2px solid #22d3ee; outline-offset:3px; }
