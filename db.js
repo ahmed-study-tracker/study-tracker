@@ -105,6 +105,7 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS blocked_by BIGINT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS push_enabled BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS streak_nudge_day TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS streak_seed_day TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS pet_nudge TEXT;
 -- One-off launch seed: study day 2026-12-05 starts the streak for every account
 -- that studied that day, whether or not it reached the target. Guarded so it
 -- applies once per account and never touches sessions or targets.
