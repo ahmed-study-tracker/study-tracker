@@ -1287,8 +1287,8 @@ function adminPage() {
     const tags = [u.owner ? '<i class="badge mut">owner</i>' : (u.admin ? '<i class="badge mut">أدمن</i>' : ''), u.blocked ? '<i class="badge">محظور</i>' : '', u.protectedUser ? '<i class="badge warn">محمي</i>' : ''].join(' ');
     const acts = [
       u.owner ? '' : u.blocked ? `<button class="small primary" data-action="adm-unblock" data-u="${esc(u.username)}">رفع الحظر</button>` : (u.admin || u.protectedUser ? '' : `<button class="small danger" data-action="adm-block" data-u="${esc(u.username)}">احظر</button>`),
-      A.meOwner && !u.owner ? `<button class="small ghost" data-action="adm-out" data-u="${esc(u.username)}">اطلع من كل الأجهزة</button>` : '',
-      !A.meOwner || u.owner || u.id === A.me ? '' : (u.admin ? `<button class="small ghost" data-action="adm-revoke" data-u="${esc(u.username)}">شيل الأدمن</button>` : `<button class="small ghost" data-action="adm-grant" data-u="${esc(u.username)}">خليه أدمن</button>`),
+      !u.owner ? `<button class="small ghost" data-action="adm-out" data-u="${esc(u.username)}">اطلع من كل الأجهزة</button>` : '',
+      u.owner || u.id === A.me ? '' : (u.admin ? `<button class="small ghost" data-action="adm-revoke" data-u="${esc(u.username)}">شيل الأدمن</button>` : `<button class="small ghost" data-action="adm-grant" data-u="${esc(u.username)}">خليه أدمن</button>`),
     ].filter(Boolean).join(' ');
     return `<div class="prow"><a class="person" href="/u/${encodeURIComponent(u.username)}" data-link>${avatarOf({ username: u.username, displayName: u.displayName, photoV: 0 })}<div class="main"><b>${esc(u.displayName)} ${tags}</b><span class="note">@${esc(u.username)} · سجل ${when(u.joined)} · آخر نشاط ${when(u.lastAt)} · ${ar(u.groups)} جروب</span>${u.blocked && u.blockedReason ? `<span class="note">سبب الحظر: ${esc(u.blockedReason)}</span>` : ''}</div></a><div class="pact">${acts}</div></div>`;
   }).join('');
