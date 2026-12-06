@@ -248,3 +248,7 @@ input[type=date], input[type=time] { width:100%; font:inherit; padding:10px 12px
 .task.done .tmain b { text-decoration:line-through; color:var(--ink2); }
 .task.late .tmain .note { color:#ffb4c1; }
 .task > button.ghost { min-height:36px; padding:4px 10px; font-size:13px; flex:none; }
+.thead { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:4px; }
+.thead h2 { margin:0 !important; }
+.tnew { padding-bottom:10px; }
+.tnew .actions { display:flex; gap:8px; }
