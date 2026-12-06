@@ -136,6 +136,25 @@ CREATE TABLE IF NOT EXISTS tasks (
   created_at BIGINT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS tasks_user_due ON tasks (user_id, due_at);
+CREATE TABLE IF NOT EXISTS quizzes (
+  id BIGSERIAL PRIMARY KEY,
+  user_id BIGINT NOT NULL REFERENCES users(id),
+  title TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT '',
+  questions TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  deleted_at BIGINT
+);
+CREATE INDEX IF NOT EXISTS quizzes_user ON quizzes (user_id, created_at);
+CREATE TABLE IF NOT EXISTS quiz_attempts (
+  id BIGSERIAL PRIMARY KEY,
+  quiz_id BIGINT NOT NULL REFERENCES quizzes(id),
+  user_id BIGINT NOT NULL REFERENCES users(id),
+  score INT NOT NULL,
+  total INT NOT NULL,
+  created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS quiz_attempts_quiz ON quiz_attempts (quiz_id, user_id);
 CREATE TABLE IF NOT EXISTS backups (
   id BIGSERIAL PRIMARY KEY,
   user_id BIGINT NOT NULL REFERENCES users(id),
