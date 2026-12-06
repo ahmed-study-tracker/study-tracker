@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { openDb } from './db.js';
 import { createPush } from './push.js';
 import { catalog, clothes, furniture, foods, lookOptions, defaultLook, FOOD_TARGET } from './catalog.js';
-import { dayKey, keyAdd, weekStartKey, weekEndKey, noonOf, split, nextBoundary, validTz, streakStats, streakTier, hourIn } from './logic.js';
+import { dayKey, keyAdd, weekStartKey, weekEndKey, noonOf, split, nextBoundary, validTz, streakStats, streakTier, hourIn, energyOf } from './logic.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROD = process.env.NODE_ENV === 'production';
@@ -147,7 +147,7 @@ async function buildView(ctx, { mine }) {
     spent: { shop: state.shop.spent, food: state.pet.foodSpent, death: state.pet.forfeited || 0, total: spentAll },
     owned: state.shop.owned, paid: state.shop.paid, equip: state.equip, look: state.look,
     pet: { health: state.pet.health, strikes: state.pet.strikes, resets: state.pet.resets, lastReset: state.pet.lastReset, foodToday, fedToday: foodToday >= FOOD_TARGET },
-    target: state.target, wtarget: state.wtarget,
+    target: state.target, wtarget: state.wtarget, energy: energyOf(days, today, state.target * 3600000),
     streak: {
       current: streak.current, best: Math.max(streak.best, Number(state.streakBest) || 0),
       tier: streakTier(streak.current), todayReached: streak.todayReached, atRisk: streak.atRisk,
@@ -1019,7 +1019,7 @@ export async function createApp(db) {
     if (!r || r.status !== 'accepted') throw new HttpError(403, 'لازم تبقوا أصحاب الأول عشان تتكلموا.');
     return u;
   }
-  const peerOut = u => ({ username: u.username, displayName: u.display_name, photoV: Number(u.photo_v) || 0 });
+  const peerOut = u => { let st = null; try { st = u.st ? JSON.parse(u.st) : null; } catch { st = null; } return { username: u.username, displayName: u.display_name, photoV: Number(u.photo_v) || 0, look: st ? st.look : null, equip: st ? st.equip : null }; };
   async function badge(uid) {
     const [a] = await db.query("SELECT COALESCE(SUM(c), 0)::int AS n FROM (SELECT COUNT(*) AS c FROM dm_messages m JOIN friendships f ON f.status = 'accepted' AND ((f.requester_id = m.from_id AND f.addressee_id = m.to_id) OR (f.requester_id = m.to_id AND f.addressee_id = m.from_id)) LEFT JOIN dm_reads r ON r.user_id = $1 AND r.peer_id = m.from_id WHERE m.to_id = $1 AND m.id > COALESCE(r.last_read_id, 0)) x", [uid]);
     const [b] = await db.query("SELECT COUNT(*)::int AS n FROM friendships WHERE addressee_id = $1 AND status = 'pending'", [uid]);
@@ -1060,7 +1060,7 @@ export async function createApp(db) {
   }));
   app.get('/api/friends', wrap(async (req, res) => {
     const uid = await needUser(req);
-    const rows = await db.query("SELECT f.requester_id, f.status, f.created_at, u.id AS pid, u.username, u.display_name, u.photo_v FROM friendships f JOIN users u ON u.id = CASE WHEN f.requester_id = $1 THEN f.addressee_id ELSE f.requester_id END WHERE f.requester_id = $1 OR f.addressee_id = $1 ORDER BY f.created_at DESC", [uid]);
+    const rows = await db.query("SELECT f.requester_id, f.status, f.created_at, u.id AS pid, u.username, u.display_name, u.photo_v, s.data AS st FROM friendships f JOIN users u ON u.id = CASE WHEN f.requester_id = $1 THEN f.addressee_id ELSE f.requester_id END LEFT JOIN user_state s ON s.user_id = u.id WHERE f.requester_id = $1 OR f.addressee_id = $1 ORDER BY f.created_at DESC", [uid]);
     const accepted = rows.filter(r => r.status === 'accepted');
     const ids = accepted.map(r => r.pid);
     const last = ids.length ? await db.query('SELECT DISTINCT ON (peer) peer, body, created_at, from_id FROM (SELECT CASE WHEN from_id = $1 THEN to_id ELSE from_id END AS peer, id, body, created_at, from_id FROM dm_messages WHERE from_id = $1 OR to_id = $1) m WHERE peer = ANY($2) ORDER BY peer, id DESC', [uid, ids]) : [];
@@ -1208,7 +1208,7 @@ export async function createApp(db) {
     await db.query('DELETE FROM auth_tokens WHERE user_id = $1', [u.id]);
     res.json({ ok: true, message: 'طلعناه من كل الأجهزة.' });
   }));
-  app.get(['/', '/character', '/log', '/people', '/account', '/tasks', '/groups', '/friends', '/m/:name', '/g/:id', '/g/:id/chat', '/join/:code', '/u/:name', '/admin'], (req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.sendFile(path.join(__dirname, 'public', 'index.html')); });
+  app.get(['/', '/character', '/log', '/people', '/account', '/tasks', '/groups', '/friends', '/m/:name', '/g/:id', '/g/:id/chat', '/join/:code', '/u/:name', '/wardrobe', '/admin'], (req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.sendFile(path.join(__dirname, 'public', 'index.html')); });
   app.use('/api', (req, res) => res.status(404).json({ error: 'مش موجود.' }));
   app.use((err, req, res, next) => {
     if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
