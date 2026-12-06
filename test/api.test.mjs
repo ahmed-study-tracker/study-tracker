@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 process.env.PGLITE_DIR = 'memory'; process.env.REGISTER_LIMIT_PER_HOUR = '1000';
+process.env.VAPID_PUBLIC_KEY = 'BTestPublicKeyForTestsOnly'; process.env.VAPID_PRIVATE_KEY = 'test-private-key';
+process.env.PUSH_DRY = '1'; // never talk to a real push service from tests
 const { openDb } = await import('../db.js');
 const { createApp, setSkew } = await import('../server.js');
+const { pushSent } = await import('../push.js');
 const db = await openDb();
 const app = await createApp(db);
 const server = app.listen(0);
@@ -598,4 +601,102 @@ test('audio route answers byte ranges, the way Safari asks for them', async () =
   const bad = await fetch(`${base}/api/groups/${gid}/messages/${mid}/audio`, { headers: { cookie: b.cookie, range: `bytes=${mp4.length + 5}-` } });
   assert.equal(bad.status, 416);
   assert.equal(bad.headers.get('content-range'), `bytes */${mp4.length}`);
+});
+
+test('push: subscribe, unsubscribe, the on/off setting and the key', async () => {
+  const a = await reg('pusha');
+  assert.equal((await new Client().get('/api/push/state')).status, 401);
+  let r = await a.get('/api/push/state');
+  assert.equal(r.status, 200);
+  assert.equal(r.json.ready, true);
+  assert.equal(r.json.key, 'BTestPublicKeyForTestsOnly');
+  assert.equal(r.json.devices, 0);
+  const sub = { endpoint: 'https://push.example.com/abc123', keys: { p256dh: 'BPublicKeyMaterialForTest', auth: 'authsecret123' } };
+  assert.equal((await a.post('/api/push/subscribe', { subscription: { endpoint: 'not-a-url', keys: sub.keys } })).status, 400);
+  assert.equal((await a.post('/api/push/subscribe', { subscription: { endpoint: sub.endpoint, keys: {} } })).status, 400);
+  r = await a.post('/api/push/subscribe', { subscription: sub });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  r = await a.get('/api/push/state');
+  assert.equal(r.json.devices, 1);
+  assert.equal(r.json.on, true);
+  await a.post('/api/push/subscribe', { subscription: sub });
+  assert.equal((await a.get('/api/push/state')).json.devices, 1);
+  assert.equal((await a.post('/api/push/settings', { on: false })).json.on, false);
+  assert.equal((await a.get('/api/push/state')).json.on, false);
+  await a.post('/api/push/settings', { on: true });
+  r = await a.post('/api/push/unsubscribe', { endpoint: sub.endpoint });
+  assert.equal(r.status, 200);
+  assert.equal((await a.get('/api/push/state')).json.devices, 0);
+});
+
+test('push: a private message, a friend request and a group message notify the right people', async () => {
+  const a = await reg('pushpa'), b = await reg('pushpb');
+  await a.post('/api/friends/request', { username: 'pushpb' });
+  const bId = (await db.query("SELECT id FROM users WHERE username = 'pushpb'"))[0].id;
+  let last = pushSent[pushSent.length - 1];
+  assert.deepEqual(last.ids, [bId]);
+  assert.equal(last.payload.url, '/friends');
+  await b.post('/api/friends/respond', { username: 'pushpa', accept: true });
+
+  await a.post('/api/dm/pushpb', { body: 'عامل ايه يا صاحبي' });
+  last = pushSent[pushSent.length - 1];
+  assert.deepEqual(last.ids, [bId]);
+  assert.equal(last.payload.url, '/m/pushpa');
+  assert.ok(last.payload.body.includes('عامل ايه'));
+
+  const gid = (await a.post('/api/groups', { name: 'جروب الإشعارات' })).json.id;
+  const code = (await a.get(`/api/groups/${gid}`)).json.group.code;
+  await b.post('/api/groups/join', { code });
+  await a.post(`/api/groups/${gid}/messages`, { body: 'يلا نذاكر' });
+  last = pushSent[pushSent.length - 1];
+  assert.deepEqual(last.ids, [bId]); // the sender is not notified
+  assert.equal(last.payload.url, `/g/${gid}/chat`);
+  assert.ok(last.payload.title.includes('جروب الإشعارات'));
+  await b.post('/api/push/settings', { on: false });
+  await a.post(`/api/groups/${gid}/messages`, { body: 'تاني' });
+  assert.equal(pushSent[pushSent.length - 1].subs, 0);
+  await b.post('/api/push/settings', { on: true });
+});
+
+test('push: the nudge repeats every 30 minutes after stopping, and stops when he starts again', async () => {
+  const a = await reg('nudgea');
+  const id = (await db.query("SELECT id FROM users WHERE username = 'nudgea'"))[0].id;
+  await a.post('/api/push/subscribe', { subscription: { endpoint: 'https://push.example.com/nudge', keys: { p256dh: 'BKeyForNudgeTest', auth: 'authnudge' } } });
+  const rows = () => db.query('SELECT due_at FROM study_nudges WHERE user_id = $1', [id]);
+  const near = (ms, want) => Math.abs(Number(ms) - (Date.now() + want)) < 5000;
+  setSkew(0);
+  assert.equal((await a.post('/api/timer/start', { subject: 'Anatomy' })).status, 200);
+  setSkew(20 * 60000);
+  assert.equal((await a.post('/api/timer/stop')).status, 200);
+  let r = await rows();
+  assert.equal(r.length, 1);
+  assert.ok(near(r[0].due_at, 50 * 60000), 'due thirty minutes after the stop');
+  setSkew(21 * 60000);
+  await a.post('/api/timer/start', {});
+  assert.equal((await rows()).length, 0);
+  setSkew(22 * 60000);
+  await a.post('/api/timer/stop');
+  assert.equal((await rows()).length, 0);
+  setSkew(23 * 60000);
+  await a.post('/api/timer/start', {});
+  setSkew(43 * 60000);
+  await a.post('/api/timer/stop');
+  r = await rows();
+  assert.ok(near(r[0].due_at, 73 * 60000), 'armed again');
+  setSkew(50 * 60000);
+  await app.locals.sweepNudges();
+  assert.notEqual(pushSent[pushSent.length - 1].payload.tag, 'nudge');
+  setSkew(75 * 60000);
+  await app.locals.sweepNudges();
+  const n1 = pushSent[pushSent.length - 1];
+  assert.equal(n1.payload.tag, 'nudge');
+  assert.deepEqual(n1.ids, [id]);
+  r = await rows();
+  assert.ok(near(r[0].due_at, 103 * 60000), 'the next one is thirty minutes later');
+  setSkew(106 * 60000);
+  await app.locals.sweepNudges();
+  assert.equal(pushSent[pushSent.length - 1].payload.tag, 'nudge');
+  await a.post('/api/timer/start', {});
+  assert.equal((await rows()).length, 0);
+  setSkew(0);
 });
