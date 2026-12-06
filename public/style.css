@@ -252,3 +252,6 @@ input[type=date], input[type=time] { width:100%; font:inherit; padding:10px 12px
 .thead h2 { margin:0 !important; }
 .tnew { padding-bottom:10px; }
 .tnew .actions { display:flex; gap:8px; }
+.tchead { margin:0 0 10px; align-items:center; }
+.tchead .gname h2 { font-size:19px; margin:0 0 2px; }
+.tchead .gname .note { margin:0; font-size:13px; }
