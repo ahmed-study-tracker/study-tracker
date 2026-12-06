@@ -700,3 +700,46 @@ test('push: the nudge repeats every 30 minutes after stopping, and stops when he
   assert.equal((await rows()).length, 0);
   setSkew(0);
 });
+
+test('tasks: add, list, tick, delete and one reminder push', async () => {
+  const a = await reg('tasks1');
+  const later = Date.now() + 3600000;
+  const r1 = await a.post('/api/tasks', { title: '  مراجعة فارما  ', dueAt: later });
+  assert.equal(r1.status, 200, JSON.stringify(r1.json));
+  assert.equal(r1.json.view.tasks.length, 1);
+  assert.equal(r1.json.view.tasks[0].title, 'مراجعة فارما');
+  assert.equal(r1.json.view.tasks[0].done, false);
+  assert.equal((await a.post('/api/tasks', { title: '   ', dueAt: later })).status, 400);
+  assert.equal((await a.post('/api/tasks', { title: 'مهمة', dueAt: 'nope' })).status, 400);
+  assert.equal((await new Client().post('/api/tasks', { title: 'مهمة', dueAt: later })).status, 401);
+
+  const past = Date.now() - 60000;
+  const r2 = await a.post('/api/tasks', { title: 'مهمة فات معادها', dueAt: past });
+  const id2 = r2.json.view.tasks.find(t => t.title === 'مهمة فات معادها').id;
+  pushSent.length = 0;
+  await app.locals.sweepTasks();
+  const sent = () => pushSent.filter(p => p.payload && p.payload.tag === `task-${id2}`);
+  assert.equal(sent().length, 1, JSON.stringify(pushSent));
+  assert.equal(sent()[0].payload.url, '/tasks');
+  assert.equal(sent()[0].payload.body, 'مهمة فات معادها');
+  await app.locals.sweepTasks();
+  assert.equal(sent().length, 1, 'a task reminds only once');
+
+  const r3 = await a.post('/api/tasks/done', { id: id2, done: true });
+  assert.equal(r3.status, 200);
+  assert.equal(r3.json.view.tasks.find(t => t.id === id2).done, true);
+  const r3b = await a.post('/api/tasks/done', { id: id2, done: false });
+  assert.equal(r3b.json.view.tasks.find(t => t.id === id2).done, false);
+
+  const b = await reg('tasks2');
+  assert.equal((await b.post('/api/tasks/done', { id: id2, done: true })).status, 404);
+  assert.equal((await b.post('/api/tasks/delete', { id: id2 })).status, 404);
+  assert.equal((await b.get('/api/me')).json.view.tasks.length, 0, 'tasks stay private');
+
+  const r4 = await a.post('/api/tasks/delete', { id: id2 });
+  assert.equal(r4.status, 200);
+  assert.equal(r4.json.view.tasks.some(t => t.id === id2), false);
+  pushSent.length = 0;
+  await app.locals.sweepTasks();
+  assert.equal(sent().length, 0, 'a deleted task never reminds');
+});
