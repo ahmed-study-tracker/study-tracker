@@ -743,3 +743,96 @@ test('tasks: add, list, tick, delete and one reminder push', async () => {
   await app.locals.sweepTasks();
   assert.equal(sent().length, 0, 'a deleted task never reminds');
 });
+
+test('streak: consecutive days at the target, best streak, and the reset after a missed day', async () => {
+  setSkew(0);
+  const c = await reg('streak1');
+  await c.post('/api/manual', { hours: 4, minutes: 0, dayOffset: 0 });
+  await c.post('/api/manual', { hours: 4, minutes: 0, dayOffset: 1 });
+  await c.post('/api/manual', { hours: 4, minutes: 0, dayOffset: 2 });
+  let v = (await c.get('/api/me')).json.view;
+  assert.equal(v.streak.current, 3);
+  assert.equal(v.streak.best, 3);
+  assert.equal(v.streak.todayReached, true);
+  assert.equal(v.streak.atRisk, false);
+  assert.equal(v.streak.tier, 0);
+  // a short day behind the chain does not count, and does not shorten it
+  await c.post('/api/manual', { hours: 1, minutes: 0, dayOffset: 3 });
+  v = (await c.get('/api/me')).json.view;
+  assert.equal(v.streak.current, 3);
+  assert.equal(v.streak.best, 3);
+  // next day, target not reached yet: the streak is alive but at risk
+  setSkew(24 * 3600000);
+  v = (await c.get('/api/me')).json.view;
+  assert.equal(v.streak.current, 3);
+  assert.equal(v.streak.todayReached, false);
+  assert.equal(v.streak.atRisk, true);
+  // one whole missed day resets the current streak, the best stays
+  setSkew(48 * 3600000);
+  v = (await c.get('/api/me')).json.view;
+  assert.equal(v.streak.current, 0);
+  assert.equal(v.streak.best, 3);
+  assert.equal(v.streak.atRisk, false);
+  // the streak is part of the public profile friends see
+  const anon = new Client();
+  const pub = await anon.get('/api/profile/streak1');
+  assert.equal(pub.status, 200);
+  assert.equal(pub.json.view.streak.best, 3);
+  setSkew(0);
+});
+
+test('streak tiers: one step every 10 days, capped at the last tier', async () => {
+  const { streakTier, streakStats, STREAK_TIERS } = await import('../logic.js');
+  assert.equal(streakTier(0), 0);
+  assert.equal(streakTier(9), 0);
+  assert.equal(streakTier(10), 1);
+  assert.equal(streakTier(19), 1);
+  assert.equal(streakTier(29), 2);
+  assert.equal(streakTier(30), 3);
+  assert.equal(streakTier(49), 4);
+  assert.equal(streakTier(50), STREAK_TIERS);
+  assert.equal(streakTier(999), STREAK_TIERS);
+  const dayMs = new Map([['2026-01-01', 5 * 3600000], ['2026-01-02', 4 * 3600000], ['2026-01-04', 4 * 3600000]]);
+  const st = streakStats(dayMs, '2026-01-04', 4 * 3600000);
+  assert.equal(st.current, 1);
+  assert.equal(st.best, 2);
+  assert.equal(st.todayReached, true);
+});
+
+test('streak reminder: one evening push, never twice a day, and none when it is not needed', async () => {
+  setSkew(0);
+  const streakPushes = () => pushSent.filter(p => p.payload && p.payload.tag === 'streak');
+  const hourNow = () => +new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', hour: '2-digit', hourCycle: 'h23' }).format(Date.now());
+  const evening = () => { setSkew(0); setSkew((21 - hourNow()) * 3600000); };
+
+  const a = await reg('nudge1');
+  await a.post('/api/push/subscribe', { endpoint: 'https://push.example.com/n1', keys: { p256dh: 'k1', auth: 'a1' } });
+  await a.post('/api/manual', { hours: 4, minutes: 0, dayOffset: 1 }); // yesterday reached, today not
+  evening();
+  pushSent.length = 0;
+  await app.locals.sweepStreak();
+  assert.equal(streakPushes().length, 1, 'one reminder for the streak that would break');
+  assert.match(streakPushes()[0].payload.body, /4/);
+  assert.equal(streakPushes()[0].payload.url, '/');
+
+  // the same study day never reminds again
+  await app.locals.sweepStreak();
+  assert.equal(streakPushes().length, 1, 'at most one reminder per day');
+
+  // notifications off: no reminder even with a streak at risk
+  const b = await reg('nudge2');
+  await b.post('/api/push/subscribe', { endpoint: 'https://push.example.com/n2', keys: { p256dh: 'k2', auth: 'a2' } });
+  await b.post('/api/manual', { hours: 4, minutes: 0, dayOffset: 1 });
+  await b.post('/api/push/settings', { on: false });
+  await app.locals.sweepStreak();
+  assert.equal(streakPushes().length, 1, 'notifications off means no reminder');
+
+  // target already reached today: nothing to warn about
+  const c = await reg('nudge3');
+  await c.post('/api/push/subscribe', { endpoint: 'https://push.example.com/n3', keys: { p256dh: 'k3', auth: 'a3' } });
+  await c.post('/api/manual', { hours: 4, minutes: 0, dayOffset: 1 });
+  await c.post('/api/manual', { hours: 4, minutes: 0, dayOffset: 0 });
+  await app.locals.sweepStreak();
+  assert.equal(streakPushes().length, 1, 'a reached target needs no reminder');
+  setSkew(0);
+});
