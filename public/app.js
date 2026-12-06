@@ -393,7 +393,7 @@ function quizHomePage() {
     <label class="f" for="qt">اسم الكويز (اختياري)</label><input id="qt" type="text" maxlength="80" data-model="qtitle" value="${esc(U.qtitle || '')}">
     <label class="f" for="qx">نص الصفحة</label><textarea id="qx" rows="6" data-model="qtext" placeholder="الصق نص الصفحة هنا…">${esc(U.qtext || '')}</textarea>
     <div class="choices">${[5, 8, 12].map(n => `<button data-action="qcount" data-v="${n}" aria-pressed="${(U.qcount || 8) === n}">${ar(n)} أسئلة</button>`).join('')}</div>
-    <div class="actions"><button class="primary" data-action="qcreate" ${Q && Q.busy ? 'disabled' : ''}>${Q && Q.busy ? 'جاري التوليد…' : 'اعمل الكويز'}</button></div>
+    <div class="actions"><button class="primary" data-action="qcreate" ${Q && Q.busy ? 'disabled' : ''}>${Q && Q.busy ? 'جاري التوليد…' : 'اعمل الكويز'}</button><label class="btn${Q && Q.busy ? ' busy' : ''}" for="qphoto" aria-label="كويز من صورة">${camIcon} صورة مذكرة</label><input id="qphoto" class="vh" type="file" accept="image/*" data-qphoto="1"></div>
   </section>
   <section class="card"><h2>كويزاتي</h2>${rows}</section>`;
 }
@@ -1129,6 +1129,21 @@ async function sendChatPhoto(kind, file, label) {
   finally { label.classList.remove('busy'); }
 }
 document.addEventListener('change', async e => {
+  if (e.target.dataset?.qphoto) {
+    const file = e.target.files && e.target.files[0]; e.target.value = '';
+    if (!file) return;
+    if (!/^image\//.test(file.type)) return toast('الملف ده مش صورة.', true);
+    const U = S.ui;
+    let data;
+    try { data = await shrinkChatPhoto(file); } catch { return toast('معرفتش أجهز الصورة دي. جرّب صورة تانية.', true); }
+    U.quiz = { ...(U.quiz || {}), busy: true }; render();
+    try {
+      const r = await api('POST', '/api/quiz/photo', { photo: data.photo, title: U.qtitle || '', count: U.qcount || 8 });
+      U.quiz = { ...(U.quiz || {}), busy: false, list: null }; U.qtitle = '';
+      toast(`الكويز جاهز: ${r.count} سؤال`);
+      return go(`/quiz/${r.id}`);
+    } catch (err) { U.quiz = { ...(U.quiz || {}), busy: false }; render(); return toast(err.message, true); }
+  }
   const kind = e.target.dataset?.msgphoto;
   if (!kind) return;
   const file = e.target.files && e.target.files[0]; e.target.value = '';
