@@ -132,6 +132,7 @@ async function buildView(ctx, { mine }) {
   const meals = state.pet.meals.filter(m => m[0] === today);
   const foodToday = meals.reduce((a, m) => a + m[2], 0);
   const nb = nextBoundary(now, tz);
+  const tasks = mine ? (await q('SELECT id, title, due_at, done_at FROM tasks WHERE user_id = $1 AND deleted_at IS NULL ORDER BY (done_at IS NOT NULL), due_at', [user.id])).map(t => ({ id: Number(t.id), title: t.title, dueAt: Number(t.due_at), done: !!t.done_at })) : [];
   const view = {
     now, tz, today, nextBoundary: nb,
     user: { username: user.username, displayName: user.display_name, joined: user.created_at, photoV: Number(user.photo_v) || 0, admin: !!user.is_admin || ADMIN_ENV.has(String(user.username).toLowerCase()) },
@@ -145,6 +146,7 @@ async function buildView(ctx, { mine }) {
     owned: state.shop.owned, paid: state.shop.paid, equip: state.equip, look: state.look,
     pet: { health: state.pet.health, strikes: state.pet.strikes, resets: state.pet.resets, lastReset: state.pet.lastReset, foodToday, fedToday: foodToday >= FOOD_TARGET },
     target: state.target, wtarget: state.wtarget,
+    tasks,
     week: { start: wStart, end: weekEndKey(wStart), ms: weeks.find(w => w.start === wStart)?.ms || 0 },
     days: dayList, weeks,
   };
@@ -859,6 +861,22 @@ export async function createApp(db) {
   app.locals.sweepNudges = sweepNudges; // tests call this instead of waiting a minute
 
   const pushPayload = s => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, 90);
+
+  // ----- to-do reminders -----
+  // A task notifies once, at its due time, and only while it is still open:
+  // marking it done or deleting it means no reminder.
+  async function sweepTasks() {
+    try {
+      const due = await db.query('SELECT id, user_id, title FROM tasks WHERE due_at <= $1 AND done_at IS NULL AND deleted_at IS NULL AND reminded_at IS NULL ORDER BY due_at LIMIT 200', [clock()]);
+      for (const row of due) {
+        await push.send([row.user_id], { title: 'تذكير بمهمة', body: pushPayload(row.title), url: '/tasks', tag: `task-${row.id}` });
+        await db.query('UPDATE tasks SET reminded_at = $2 WHERE id = $1 AND reminded_at IS NULL', [row.id, clock()]);
+      }
+    } catch {}
+  }
+  const taskTimer = setInterval(() => { void sweepTasks(); }, 60000);
+  if (taskTimer.unref) taskTimer.unref();
+  app.locals.sweepTasks = sweepTasks; // tests call this instead of waiting a minute
   app.get('/api/push/state', wrap(async (req, res) => {
     const uid = await needUser(req);
     const [u] = await db.query('SELECT push_enabled FROM users WHERE id = $1', [uid]);
@@ -890,6 +908,31 @@ export async function createApp(db) {
     const on = !!req.body?.on;
     await db.query('UPDATE users SET push_enabled = $2 WHERE id = $1', [uid, on]);
     res.json({ ok: true, on, message: on ? 'الإشعارات اتفعلت.' : 'الإشعارات اتقفلت.' });
+  }));
+
+  // ----- to-do list -----
+  const taskTitle = t => String(t ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  app.post('/api/tasks', mutate(async (ctx, b) => {
+    const title = taskTitle(b.title);
+    if (!title) throw bad('اكتب اسم المهمة الأول.');
+    const dueAt = Number(b.dueAt);
+    if (!Number.isFinite(dueAt) || dueAt <= 0) throw bad('اختار التاريخ والوقت.');
+    if (dueAt > ctx.now + 3 * 366 * 86400000) throw bad('التاريخ ده بعيد أوي.');
+    await ctx.q('INSERT INTO tasks (user_id, title, due_at, created_at) VALUES ($1,$2,$3,$4)', [ctx.id, title, Math.round(dueAt), ctx.now]);
+    return { message: 'المهمة اتضافت.' };
+  }));
+  app.post('/api/tasks/done', mutate(async (ctx, b) => {
+    const id = Number(b.id);
+    const done = !!b.done;
+    const rows = await ctx.q('UPDATE tasks SET done_at = $3 WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL RETURNING id', [id, ctx.id, done ? ctx.now : null]);
+    if (!rows.length) throw new HttpError(404, 'المهمة مش موجودة.');
+    return { message: done ? 'تمام، خلصتها.' : 'رجّعت المهمة.' };
+  }));
+  app.post('/api/tasks/delete', mutate(async (ctx, b) => {
+    const id = Number(b.id);
+    const rows = await ctx.q('UPDATE tasks SET deleted_at = $3 WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL RETURNING id', [id, ctx.id, ctx.now]);
+    if (!rows.length) throw new HttpError(404, 'المهمة مش موجودة.');
+    return { message: 'المهمة اتمسحت.' };
   }));
 
   // ----- static -----
