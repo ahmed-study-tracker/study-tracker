@@ -117,6 +117,17 @@ CREATE TABLE IF NOT EXISTS study_nudges (
   due_at BIGINT NOT NULL,
   stopped_at BIGINT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS tasks (
+  id BIGSERIAL PRIMARY KEY,
+  user_id BIGINT NOT NULL REFERENCES users(id),
+  title TEXT NOT NULL,
+  due_at BIGINT NOT NULL,
+  done_at BIGINT,
+  deleted_at BIGINT,
+  reminded_at BIGINT,
+  created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS tasks_user_due ON tasks (user_id, due_at);
 CREATE TABLE IF NOT EXISTS backups (
   id BIGSERIAL PRIMARY KEY,
   user_id BIGINT NOT NULL REFERENCES users(id),
