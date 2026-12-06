@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { openDb } from './db.js';
 import { createPush } from './push.js';
 import { catalog, clothes, furniture, foods, lookOptions, defaultLook, FOOD_TARGET } from './catalog.js';
-import { dayKey, keyAdd, weekStartKey, weekEndKey, noonOf, split, nextBoundary, validTz } from './logic.js';
+import { dayKey, keyAdd, weekStartKey, weekEndKey, noonOf, split, nextBoundary, validTz, streakStats, streakTier, hourIn } from './logic.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROD = process.env.NODE_ENV === 'production';
@@ -102,8 +102,10 @@ async function loadUser(q, userId, now) {
   const days = await dayMap(q, userId);
   addLive(days, state, now, tz);
   if (closeDays(state, today, days)) dirty = true;
+  const streak = streakStats(days, today, state.target * 3600000);
+  if (!(Number(state.streakBest) >= streak.best)) { state.streakBest = streak.best; dirty = true; }
   if (dirty) await q(`INSERT INTO user_state (user_id, data) VALUES ($1, $2) ON CONFLICT (user_id) DO UPDATE SET data = EXCLUDED.data`, [userId, JSON.stringify(state)]);
-  return { q, user: u, tz, today, now, state, days, id: userId };
+  return { q, user: u, tz, today, now, state, days, streak, id: userId };
 }
 const saveState = (ctx) => ctx.q(`UPDATE user_state SET data = $2 WHERE user_id = $1`, [ctx.id, JSON.stringify(ctx.state)]);
 
@@ -113,7 +115,7 @@ const ADMIN_ENV = ENV_LIST('ADMIN_USERNAMES', '');
 const PROTECTED_ENV = ENV_LIST('PROTECTED_USERNAMES', 'ahmed');
 
 async function buildView(ctx, { mine }) {
-  const { q, state, days, tz, today, now, user } = ctx;
+  const { q, state, days, tz, today, now, user, streak } = ctx;
   const earned = earnedOf(days);
   const spentAll = totalSpent(state);
   const balance = Math.max(0, earned - spentAll);
@@ -146,6 +148,11 @@ async function buildView(ctx, { mine }) {
     owned: state.shop.owned, paid: state.shop.paid, equip: state.equip, look: state.look,
     pet: { health: state.pet.health, strikes: state.pet.strikes, resets: state.pet.resets, lastReset: state.pet.lastReset, foodToday, fedToday: foodToday >= FOOD_TARGET },
     target: state.target, wtarget: state.wtarget,
+    streak: {
+      current: streak.current, best: Math.max(streak.best, Number(state.streakBest) || 0),
+      tier: streakTier(streak.current), todayReached: streak.todayReached, atRisk: streak.atRisk,
+      targetHours: state.target,
+    },
     tasks,
     week: { start: wStart, end: weekEndKey(wStart), ms: weeks.find(w => w.start === wStart)?.ms || 0 },
     days: dayList, weeks,
@@ -877,6 +884,41 @@ export async function createApp(db) {
   const taskTimer = setInterval(() => { void sweepTasks(); }, 60000);
   if (taskTimer.unref) taskTimer.unref();
   app.locals.sweepTasks = sweepTasks; // tests call this instead of waiting a minute
+
+  // ----- streak reminder -----
+  // In the evening, if today's target is not reached yet and there is a streak
+  // to lose, one push goes out. The user row remembers the day it was sent, so
+  // it never repeats for the same study day, and push_enabled is respected by
+  // push.send. The window runs from STREAK_HOUR (default 20:00 local) until the
+  // study day ends at 5 AM, so a sleeping free instance still catches up.
+  const STREAK_HOUR = Math.min(23, Math.max(0, Number(process.env.STREAK_HOUR || 20)));
+  async function sweepStreak() {
+    try {
+      const now = clock();
+      const rows = await db.query(`SELECT u.id, u.tz, u.streak_nudge_day, s.data FROM users u JOIN user_state s ON s.user_id = u.id WHERE u.push_enabled = TRUE AND u.blocked_at IS NULL AND EXISTS (SELECT 1 FROM push_subs p WHERE p.user_id = u.id)`);
+      for (const r of rows) {
+        const tz = validTz(r.tz) ? r.tz : DEFAULT_TZ;
+        if (hourIn(now, tz) < STREAK_HOUR) continue;
+        const today = dayKey(now, tz);
+        if (r.streak_nudge_day === today) continue;
+        let state;
+        try { state = JSON.parse(r.data); } catch { continue; }
+        const days = await dayMap((sql, p) => db.query(sql, p), r.id);
+        addLive(days, state, now, tz);
+        const st = streakStats(days, today, (Number(state.target) || 0) * 3600000);
+        await db.query('UPDATE users SET streak_nudge_day = $2 WHERE id = $1', [r.id, today]);
+        if (st.current < 1 || st.todayReached) continue;
+        await push.send([r.id], {
+          title: 'سلسلتك على وشك تنكسر',
+          body: `لسه محققتش هدف النهاردة (${state.target} ساعة) وسلسلتك ${st.current} يوم. كمّل قبل ما اليوم يخلص.`,
+          url: '/', tag: 'streak',
+        });
+      }
+    } catch {}
+  }
+  const streakTimer = setInterval(() => { void sweepStreak(); }, 60000);
+  if (streakTimer.unref) streakTimer.unref();
+  app.locals.sweepStreak = sweepStreak; // tests call this instead of waiting a minute
   app.get('/api/push/state', wrap(async (req, res) => {
     const uid = await needUser(req);
     const [u] = await db.query('SELECT push_enabled FROM users WHERE id = $1', [uid]);
