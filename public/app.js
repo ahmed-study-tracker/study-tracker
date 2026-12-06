@@ -237,7 +237,7 @@ const CHECK_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" s
 function shell(inner, active) {
   const v = S.view;
   const tabs = v ? [['/', 'المذاكرة'], ['/character', 'الشخصية'], ['/log', 'السجل'], ['/groups', 'الجروبات'], ['/friends', 'الأصدقاء'], ['/account', 'حسابي']] : [['/', 'دخول']];
-  if (v && v.user && v.user.admin) tabs.push(['/admin', 'الإدارة']);
+  if (v && v.user && v.user.owner) tabs.push(['/admin', 'الإدارة']);
   return `<header class="top"><h1>عداد المذاكرة</h1>${v ? `<span class="chip">معايا <span class="js-balance">${ar(v.balance)}</span> دولار</span>` : ''}</header>${inner}<nav class="tabs" aria-label="التنقل"><div class="in">${tabs.map(([p, l]) => `<a href="${p}" data-link ${active === p ? 'aria-current="page"' : ''}>${p === '/friends' ? `<span class="ni"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><circle cx="17" cy="9" r="2.4"/><path d="M17 14.4c2.3 0 4 1.6 4 4.1"/></svg><i class="badge" id="msgbadge"${S.unread ? '' : ' hidden'}>${ar(S.unread || 0)}</i></span>` : ''}${l}</a>`).join('')}</div></nav>${v ? `<div class="fabs"><a class="fab" href="/tasks" data-link aria-label="قائمة المهام" title="المهام">${TASK_SVG}<b>TODO</b></a><a class="fab fab-quiz" href="/quiz" data-link aria-label="الكويز" title="الكويز">${QUIZ_SVG}<b>QUIZ</b></a><a class="fab" href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer" aria-label="افتح شات جي بي تي في تاب جديد" title="شات جي بي تي">${GPT_SVG}<b>GPT</b></a></div>` : ''}`;
 }
 function recoveryScreen() {
@@ -626,7 +626,7 @@ function pageFor(route) {
   if (route.name === 'tasks' && v) return [tasksPage(), null];
   if (route.name === 'friends') return [friendsPage(), '/friends'];
   if (route.name === 'dm') return [dmPage(), '/friends'];
-  if (route.name === 'admin' && v) return [adminPage(), '/admin'];
+  if (route.name === 'admin' && v && v.user.owner) return [adminPage(), '/admin'];
   if (route.name === 'character') return [characterPage(), '/character'];
   if (route.name === 'wardrobe' && v) return [wardrobePage(), '/character'];
   if (route.name === 'quiz') return [quizHomePage(), '/quiz'];
