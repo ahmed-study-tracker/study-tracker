@@ -105,8 +105,8 @@ html[data-theme="light"] {
   --redbg:#fde8ec; --redsoft:#b3263a; --redsoft2:#b3263a; --chatglow:rgba(124,58,237,.06);
 }
 
-html[data-theme="dark"] /* A: dark tech (only when the dark theme is on) */
-html, html[data-theme="dark"] body { background: radial-gradient(900px 500px at 85% -10%, rgba(124,58,237,.28), transparent 60%), radial-gradient(700px 500px at -10% 30%, rgba(34,211,238,.14), transparent 60%), #070b16 fixed; }
+/* A: dark tech (only when the dark theme is on) */
+html[data-theme="dark"], html[data-theme="dark"] body { background: radial-gradient(900px 500px at 85% -10%, rgba(124,58,237,.28), transparent 60%), radial-gradient(700px 500px at -10% 30%, rgba(34,211,238,.14), transparent 60%), #070b16 fixed; }
 html[data-theme="dark"] header.top { background: rgba(7,11,22,.72); backdrop-filter: blur(14px); border-bottom:1px solid #1b2540; }
 html[data-theme="dark"] header.top h1 { letter-spacing:.02em; background:linear-gradient(90deg,#22d3ee,#a78bfa); -webkit-background-clip:text; background-clip:text; color:transparent; }
 html[data-theme="dark"] .chip { color:#67e8f9; box-shadow:0 0 14px rgba(34,211,238,.35); }
@@ -124,8 +124,8 @@ html[data-theme="dark"] input[type=text], html[data-theme="dark"] input[type=pas
 html[data-theme="dark"] .pct strong, html[data-theme="dark"] .stepper strong { color:#22d3ee; }
 html[data-theme="dark"] .note { color:#8a97b8; }
 html[data-theme="dark"] .row { border-color:#1b2540 !important; }
-html[data-theme="dark"] /* A: dark tech, html[data-theme="dark"] remaining screens */
-.choices button[aria-pressed="true"], html[data-theme="dark"] .seg button[aria-pressed="true"] { background:linear-gradient(135deg,#06b6d4,#7c3aed); color:#fff; border-color:transparent; box-shadow:0 0 16px rgba(34,211,238,.4); }
+/* A: dark tech, remaining screens */
+html[data-theme="dark"] .choices button[aria-pressed="true"], html[data-theme="dark"] .seg button[aria-pressed="true"] { background:linear-gradient(135deg,#06b6d4,#7c3aed); color:#fff; border-color:transparent; box-shadow:0 0 16px rgba(34,211,238,.4); }
 html[data-theme="dark"] .callout { background:rgba(34,211,238,.06); border-color:#223056; color:var(--ink); }
 html[data-theme="dark"] .callout.public { background:rgba(124,58,237,.12); border-color:#4c3a8f; }
 html[data-theme="dark"] .callout.danger, html[data-theme="dark"] .callout.err { background:rgba(255,77,109,.12); border-color:#7a2a3d; }
