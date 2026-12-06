@@ -1,6 +1,6 @@
 // Study tracker client. Plain JS, no build step. All rules live on the server.
 const $app = document.getElementById('app');
-const S = { cat: null, view: null, t0: 0, route: null, ui: { logView: 'day', slot: 'top', manualOpen: false, mH: '', mM: '', mSubj: '', mDay: '0', edit: null, del: '', ask: false, draft: '', msg: '', people: null, q: '', profile: null, bk: '', bkShow: false, rs: '', rsSure: false, bkMsg: '', authMode: 'login', err: '', pw: {}, groups: null, group: null, join: null, gmsg: '', recovery: null, forgot: false, rcNew: '', taskForm: false } };
+const S = { cat: null, view: null, t0: 0, route: null, ui: { logView: 'day', slot: 'top', manualOpen: false, mH: '', mM: '', mSubj: '', mDay: '0', edit: null, del: '', ask: false, draft: '', msg: '', people: null, q: '', profile: null, bk: '', bkShow: false, rs: '', rsSure: false, bkMsg: '', authMode: 'login', err: '', pw: {}, groups: null, group: null, join: null, gmsg: '', recovery: null, forgot: false, rcNew: '', taskForm: false, info: '' } };
 
 // ---------- helpers ----------
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -64,6 +64,7 @@ function character(equip, look) {
   const sx = look.build === 'slim' ? 0.86 : look.build === 'broad' ? 1.2 : 1;
   const get = s => (equip[s] ? clothById(equip[s]) : undefined);
   const top = get('top'), bottom = get('bottom'), head = get('head'), face = get('face'), feet = get('feet'), neck = get('neck');
+  const hand = get('hand'), back = get('back');
   const topColor = top?.color ?? '#cfd6d3';
   const longSleeve = top?.design === 'hoodie' || top?.design === 'coat';
   const accent = top?.accent ?? '#585254';
@@ -71,6 +72,9 @@ function character(equip, look) {
   const short = bottom?.design === 'short';
   const legBottom = short ? 48 : 53;
   let s = `<g stroke-linejoin="round"><g transform="translate(20 0) scale(${sx} 1) translate(-20 0)">`;
+  if (back?.design === 'cape') s += `<path d="M12 27 L5 62 L35 62 L28 27Z" fill="${back.color}" stroke="${INK}" stroke-width="1"/>`;
+  if (back?.design === 'wings') s += `<path d="M14 30 C3 20 -1 34 7 41 C0 44 5 52 14 47Z" fill="${back.color}" stroke="${INK}" stroke-width="1"/><path d="M26 30 C37 20 41 34 33 41 C40 44 35 52 26 47Z" fill="${back.color}" stroke="${INK}" stroke-width="1"/>`;
+  if (back?.design === 'bag') s += `<rect x="4" y="29" width="9" height="15" rx="2" fill="${back.color}" stroke="${INK}" stroke-width="1"/><path d="M6 29 C6 24 11 24 11 29" fill="none" stroke="${INK}" stroke-width="1"/>`;
   s += `<rect x="12" y="43" width="16" height="${legBottom - 43}" rx="2" fill="${bottomColor}" stroke="${INK}" stroke-width="1"/><line x1="20" y1="45" x2="20" y2="${legBottom}" stroke="${INK}" stroke-width="0.8"/>`;
   if (short) s += `<rect x="13" y="48" width="6" height="5" fill="${SKIN}" stroke="${INK}" stroke-width="0.8"/><rect x="21" y="48" width="6" height="5" fill="${SKIN}" stroke="${INK}" stroke-width="0.8"/>`;
   s += `<rect x="11" y="53" width="9" height="5" rx="2" fill="${feet?.color ?? SKIN}" stroke="${INK}" stroke-width="1"/><rect x="20" y="53" width="9" height="5" rx="2" fill="${feet?.color ?? SKIN}" stroke="${INK}" stroke-width="1"/>`;
@@ -86,8 +90,11 @@ function character(equip, look) {
   if (d === 'jersey') s += `<rect x="17" y="27.5" width="6" height="18" fill="${accent}"/><text x="20" y="40" font-size="7" text-anchor="middle" fill="#d9434e" font-weight="700">10</text>`;
   if (d === 'hoodie') s += `<path d="M13 28 C14 22 26 22 27 28 C24 31 16 31 13 28Z" fill="${accent}" stroke="${INK}" stroke-width="0.8"/><rect x="14" y="38" width="12" height="5" rx="1.5" fill="${accent}"/>`;
   if (d === 'coat') s += `<line x1="20" y1="28" x2="20" y2="46" stroke="${accent}" stroke-width="0.8"/><path d="M20 28 L15 33 L20 36Z M20 28 L25 33 L20 36Z" fill="#e8e6e6" stroke="${accent}" stroke-width="0.6"/><circle cx="21.8" cy="39" r="0.8" fill="${accent}"/><circle cx="21.8" cy="43" r="0.8" fill="${accent}"/>`;
-  if (neck) s += `<path d="M15 27 C14 38 26 38 25 27" fill="none" stroke="${INK}" stroke-width="1.2"/><circle cx="20" cy="39" r="2.2" fill="#8d8789" stroke="${INK}" stroke-width="0.8"/>`;
+  if (neck && neck.design !== 'phones') s += `<path d="M15 27 C14 38 26 38 25 27" fill="none" stroke="${INK}" stroke-width="1.2"/><circle cx="20" cy="39" r="2.2" fill="${neck.design === 'chain' ? '#e0b84f' : neck.design === 'medal' ? '#c9ced1' : '#8d8789'}" stroke="${INK}" stroke-width="0.8"/>`;
+  if (hand?.design === 'gloves') s += `<rect x="5.5" y="33" width="6" height="8" rx="2.5" fill="${hand.color}" stroke="${INK}" stroke-width="0.8"/><rect x="28.5" y="33" width="6" height="8" rx="2.5" fill="${hand.color}" stroke="${INK}" stroke-width="0.8"/>`;
+  if (hand?.design === 'watch') s += `<rect x="29.5" y="34.5" width="5" height="3.2" rx="1.2" fill="${hand.color}" stroke="${INK}" stroke-width="0.8"/>`;
   s += `</g><circle cx="20" cy="16" r="11" fill="${SKIN}" stroke="${INK}" stroke-width="1"/>`;
+  if (neck?.design === 'phones') s += `<path d="M8 17 C8 2 32 2 32 17" fill="none" stroke="${neck.color}" stroke-width="2.2"/><rect x="4.5" y="14" width="5.5" height="9" rx="2.4" fill="${neck.color}" stroke="${INK}" stroke-width="0.8"/><rect x="30" y="14" width="5.5" height="9" rx="2.4" fill="${neck.color}" stroke="${INK}" stroke-width="0.8"/>`;
   const hs = look.hairStyle;
   if (hs === 'short') s += `<path d="M9 14 C9 2 31 2 31 14 C26 8 14 8 9 14Z" fill="${HAIR}"/>`;
   if (hs === 'buzz') s += `<path d="M10 13 C10 4 30 4 30 13 C26 9 14 9 10 13Z" fill="${HAIR}" opacity="0.85"/>`;
@@ -121,6 +128,9 @@ function room(owned, equip, look) {
 }
 
 // ---------- shared pieces ----------
+const infoBtn = k => `<button class="infobtn" type="button" data-action="info" data-k="${k}" aria-expanded="${S.ui.info === k}" aria-label="معلومات">i</button>`;
+const infoNote = (k, txt) => (S.ui.info === k ? `<p class="note">${txt}</p>` : '');
+const priceTag = (price, ok) => `<span class="tag${ok ? '' : ' lock'}">${ar(price)} دولار${ok ? '' : ' 🔒'}</span>`;
 const choices = (label, key, opts, cur) => `<label class="f">${label}</label><div class="choices">${opts.map(o => `<button type="button" data-action="look" data-k="${key}" data-v="${esc(o.value)}" aria-pressed="${cur === o.value}">${esc(o.label)}</button>`).join('')}</div>`;
 const row = (name, detail, val, on) => `<div class="row"><div class="main"><b>${esc(name)}</b>${detail ? `<span class="note">${esc(detail)}</span>` : ''}</div><div class="val${on ? ' on' : ''}">${esc(val)}</div></div>`;
 function logHtml(v) {
@@ -139,9 +149,9 @@ function logHtml(v) {
 const petBlock = v => {
   const p = v.pet, T = S.cat.FOOD_TARGET;
   return `<div class="bar hp" role="progressbar" aria-label="صحة الشخصية" aria-valuenow="${p.health}" aria-valuemin="0" aria-valuemax="100"><div style="width:${p.health}%"></div></div>
-  <p class="note">صحة الشخصية: ${ar(p.health)} من ١٠٠. ${p.fedToday ? 'اتغذت النهارده.' : `أكلتها النهارده ${ar(p.foodToday)} من ${ar(T)} دولار.`}</p>
-  ${p.strikes >= 1 ? `<div class="callout danger"><b>الشخصية بتموت!</b>عدّى يوم من غير أكل وصحتها نزلت ٥٠. لو اليوم ده خلص من غير ما تاكل بـ${ar(T)} دولار، كل اللي اشتريته ليها (الأثاث واللبس) وكل فلوسك (الدولارات) هيتمسحوا.</div>` : ''}
-  ${p.resets > 0 && p.lastReset === v.today ? `<div class="callout danger"><b>الشخصية ماتت</b>اتمسح كل اللي اشتريته ليها (الأثاث واللبس) وكل فلوسك، وبدأت من صفر دولار. ساعات مذاكرتك ودولاراتك والسجل زي ما هم.</div>` : ''}`;
+  <div class="mini"><span>صحة ${ar(p.health)}/١٠٠</span><span>${p.fedToday ? 'شبعت النهاردة ✓' : `أكل ${ar(p.foodToday)}/${ar(T)}`}</span></div>
+  ${p.strikes >= 1 ? '<div class="callout danger"><b>الشخصية جعانة!</b>كلّمها النهاردة.</div>' : ''}
+  ${p.resets > 0 && p.lastReset === v.today ? '<div class="callout danger"><b>الشخصية ماتت</b>وبدأت من صفر.</div>' : ''}`;
 };
 const moneyLines = v => `كسبت ${ar(v.earned)} دولار · صرفت ${ar(v.spent.total)} دولار (أثاث ولبس ${ar(v.spent.shop)}، أكل ${ar(v.spent.food)}${v.spent.death > 0 ? `، راحوا بسبب موت الشخصية ${ar(v.spent.death)}` : ''}).`;
 
@@ -252,23 +262,49 @@ function characterPage() {
   const own = id => v.owned.includes(id);
   const bal = v.balance;
   const fed = v.pet.fedToday;
-  return `<section class="card"><h2>شكل الشخصية</h2>
+  return `<section class="card"><h2>شكل الشخصية ${infoBtn('money')}</h2>
     <div class="preview">${avatar(v.equip, v.look, 120)}<div class="money" role="status"><span>معايا</span><b class="js-balance">${ar(bal)}</b><span>دولار</span></div></div>
-    <p class="note">${moneyLines(v)}</p>
+    ${infoNote('money', moneyLines(v))}
+    ${energyBar(v)}
+    <div class="actions"><a class="btn primary" href="/wardrobe" data-link>افتح الدولاب</a></div>
     ${choices('لون البشرة', 'skin', L.skin, v.look.skin)}${choices('شكل الشعر', 'hairStyle', L.hairStyle, v.look.hairStyle)}${choices('لون الشعر', 'hairColor', L.hairColor, v.look.hairColor)}${choices('دقن', 'beard', L.beard, v.look.beard)}
     ${choices('نضارة', 'glasses', [{ value: 'no', label: 'من غير' }, { value: 'yes', label: 'بنضارة' }], v.look.glasses ? 'yes' : 'no')}${choices('البنية', 'build', L.build, v.look.build)}
-    <p class="note">النضارة اللي بتشتريها من المحل بتظهر فوق دي لو لبستها.</p></section>
-  <section class="card"><h2>صحة الشخصية وأكلها</h2>${petBlock(v)}
-    <p class="note">كل يوم (من ٥ الفجر لـ٥ الفجر) لازم الشخصية تاكل بـ${ar(cat.FOOD_TARGET)} دولار على الأقل، والأكل بيرجّع صحتها ١٠٠. لو يوم خلص من غير أكل صحتها تنزل ٥٠، ولو يوم تاني كمان خلص من غير أكل يتمسح كل اللي اشتريته ليها وكل فلوسك (الدولارات) وتبدأ من صفر. الأكل بيخصم من نفس رصيد الدولارات، وبيتسجل لوحده.</p>
-    ${cat.foods.map(f => `<div class="row"><div class="main"><b>${esc(f.name)}</b><span class="note">${fed ? 'الشخصية شبعانة النهارده' : bal >= f.price ? 'تقدر تأكلها' : `ناقصك ${ar(f.price - bal)} دولار`}</span></div><div class="actions" style="margin:0"><span class="val">${ar(f.price)} دولار</span><button class="small" data-action="feed" data-id="${f.id}" ${fed || bal < f.price ? 'disabled' : ''}>أكّلها</button></div></div>`).join('')}</section>
-  <section class="card"><h2>أوضة الشخصية والأثاث</h2>${room(v.owned, v.equip, v.look)}
-    ${cat.furniture.map(it => `<div class="row"><div class="main"><b>${esc(it.name)}</b><span class="note">${own(it.id) ? 'اشتريته' : bal >= it.price ? 'تقدر تشتريه' : `ناقصك ${ar(it.price - bal)} دولار`}</span></div><div class="actions" style="margin:0"><span class="val${own(it.id) ? ' on' : ''}">${ar(it.price)} دولار</span>${own(it.id) ? '' : `<button class="small" data-action="buy" data-id="${it.id}" ${bal < it.price ? 'disabled' : ''}>اشتري</button>`}</div></div>`).join('')}</section>
-  <section class="card"><h2>محل اللبس</h2><p class="note">اشتري اللبس بالدولارات، وبعدين دوس «البس» عشان الشخصية تلبسه في الأوضة فوق. «اقلع» بيشيله.</p>
+    ${infoBtn('glasses')}${infoNote('glasses', 'النضارة اللي بتشتريها من المحل بتظهر لو لبستها.')}</section>
+  <section class="card"><h2>الأكل ${infoBtn('food')}</h2>${petBlock(v)}
+    ${infoNote('food', `كل يوم لازم الشخصية تاكل بـ${ar(cat.FOOD_TARGET)} دولار على الأقل. لو يومين عدوا من غير أكل، بتموت ويتمسح اللي اشتريته وفلوسك.`)}
+    <div class="grid tight">${cat.foods.map(f => { const [emo, ...rest] = f.name.split(' '); const nm = rest.join(' '); const can = !fed && bal >= f.price; return `<div class="item sm"><div class="emo">${emo}</div><strong>${esc(nm)}</strong>${priceTag(f.price, can)}<button class="small ${can ? 'primary' : ''}" data-action="feed" data-id="${f.id}" ${can ? '' : 'disabled'}>${fed ? 'شبعت' : can ? 'أكّل' : 'ناقص'}</button></div>`; }).join('')}</div></section>
+  <section class="card"><h2>الأوضة والأثاث</h2>${room(v.owned, v.equip, v.look)}
+    <div class="grid tight">${cat.furniture.map(it => { const has = own(it.id), can = bal >= it.price; return `<div class="item sm"><strong>${esc(it.name)}</strong>${has ? '<span class="tag ok">✓ معاك</span>' : priceTag(it.price, can)}${has ? '' : `<button class="small ${can ? 'primary' : ''}" data-action="buy" data-id="${it.id}" ${can ? '' : 'disabled'}>${can ? 'اشتري' : 'ناقص'}</button>`}</div>`; }).join('')}</div></section>
+  <section class="card"><h2>محل اللبس ${infoBtn('shop')}</h2>${infoNote('shop', 'اشتري بالدولارات، وبعدين «البس» أو «اقلع».')}
     <div class="choices">${cat.slots.map(x => `<button data-action="slot" data-v="${x.value}" aria-pressed="${U.slot === x.value}">${x.label}</button>`).join('')}</div>
     <div class="grid">${cat.clothes.filter(c => c.slot === U.slot).map(c => {
       const has = own(c.id), worn = v.equip[c.slot] === c.id && has;
       return `<div class="item">${clothPreview(c, v.look)}<strong>${esc(c.name)}</strong><span class="note">${ar(c.price)} دولار${has ? ' · اشتريته' : ''}</span>${!has ? `<button class="small" data-action="buy" data-id="${c.id}" ${bal < c.price ? 'disabled' : ''}>${bal >= c.price ? 'اشتري' : `ناقصك ${ar(c.price - bal)}`}</button>` : `<button class="small ${worn ? '' : 'primary'}" data-action="equip" data-id="${c.id}">${worn ? 'اقلع' : 'البس'}</button>`}</div>`;
     }).join('')}</div></section>`;
+}
+function energyBar(v, label) {
+  const e = Math.max(0, Math.min(100, Number(v.energy) || 0));
+  const name = label || 'طاقة الشخصية';
+  return `<div class="bar energy big" role="progressbar" aria-label="${name}" aria-valuenow="${e}" aria-valuemin="0" aria-valuemax="100"><div style="width:${e}%"></div></div><div class="mini"><span>${name} ${ar(e)}/١٠٠</span></div>`;
+}
+function wardrobePage() {
+  const v = S.view;
+  if (!v) return `<section class="card"><h2>الدولاب</h2><p>سجّل دخول عشان تشوف دولابك.</p><a class="btn primary" href="/" data-link>دخول</a></section>`;
+  const cat = S.cat, own = id => v.owned.includes(id), bal = v.balance;
+  const worn = c => v.equip[c.slot] === c.id && own(c.id);
+  const groups = cat.slots.map(sl => {
+    const list = cat.clothes.filter(c => c.slot === sl.value);
+    if (!list.length) return '';
+    const cards = list.map(c => {
+      const has = own(c.id), can = bal >= c.price;
+      return `<div class="item sm${has ? '' : ' locked'}">${clothPreview(c, v.look)}<strong>${esc(c.name)}</strong>${has ? `<button class="small ${worn(c) ? '' : 'primary'}" data-action="equip" data-id="${c.id}">${worn(c) ? 'اقلع' : 'البس'}</button>` : `${priceTag(c.price, can)}<button class="small ${can ? 'primary' : ''}" data-action="buy" data-id="${c.id}" ${can ? '' : 'disabled'}>${can ? 'اشتري' : 'ناقص'}</button>`}</div>`;
+    }).join('');
+    return `<section class="card"><h2>${esc(sl.label)}</h2><div class="grid tight">${cards}</div></section>`;
+  }).join('');
+  return `<section class="card"><h2>دولابي</h2>
+    <div class="preview">${avatar(v.equip, v.look, 130)}<div class="money" role="status"><span>معايا</span><b class="js-balance">${ar(bal)}</b><span>دولار</span></div></div>
+    ${energyBar(v)}
+    <div class="actions"><a class="btn primary" href="/character" data-link>المحل والأوضة</a></div>${infoNote('money', moneyLines(v))}</section>${groups}`;
 }
 function logPage() { return `<section class="card"><h2>السجل</h2>${logHtml(S.view)}</section>`; }
 const peopleListHtml = P => !P ? '<p class="note">جاري التحميل…</p>' : P.short ? '<p class="note">اكتب حرفين على الأقل من الاسم أو اسم المستخدم.</p>' : (P.results.length ? P.results.map(p => `<div class="prow"><a class="person" href="/u/${encodeURIComponent(p.username)}" data-link>${pic(p, 44)}<div class="main"><b>${esc(p.displayName)}${p.running ? ' 🟢' : ''}</b>${p.running ? `<span class="note live-line">🟢 بيذاكر دلوقتي${p.subject ? ': ' + esc(p.subject) : ''} · ${liveEl(p.since)}</span>` : ''}<span class="note">@${esc(p.username)}</span></div></a>${p.friend && p.friend !== 'self' ? `<div class="pact">${friendBtns(p.username, p.friend)}</div>` : ''}</div>`).join('') : '<p class="note">مفيش حد بالاسم ده.</p>');
@@ -289,10 +325,11 @@ function profilePage() {
     ${v.friend && v.friend !== 'self' ? `<div class="actions friendbar">${friendBtns(v.user.username, v.friend, true)}</div>` : ''}
     ${run ? `<p class="note live-line">🟢 بيذاكر دلوقتي: <strong>${esc(subjName(run.subject))}</strong> · ${liveEl(run.since)}</p>` : ''}
     <div class="stats"><div class="stat"><b>${hoursText(v.allMs)}</b>إجمالي المذاكرة</div><div class="stat"><b>${ar(v.studiedDays)}</b>يوم ذاكره</div><div class="stat"><b>${hoursText(v.week.ms)}</b>الأسبوع ده</div><div class="stat"><b>${hoursText(v.todayMs)}</b>النهارده</div></div>
-    ${streakBar(v, 'profile')}</section>
+    ${streakBar(v, 'profile')}
+    ${v.isMe ? '<div class="actions"><a class="btn primary" href="/wardrobe" data-link>دولاب الشخصية</a></div>' : ''}</section>
   <section class="card"><h2>المواضيع</h2>${v.subjectsTotal.length ? v.subjectsTotal.map(s => row(subjName(s.name), '', hoursText(s.ms))).join('') : '<p class="note">لسه مفيش مواضيع.</p>'}</section>
   <section class="card"><h2>الشخصية</h2><div class="preview">${avatar(v.equip, v.look, 120)}<div class="money"><span>معاه</span><b>${ar(v.balance)}</b><span>دولار</span></div></div>
-    <p class="note">${moneyLines(v)}</p>${petBlock(v)}
+    <p class="note">${moneyLines(v)}</p>${energyBar(v)}${petBlock(v)}
     ${room(v.owned, v.equip, v.look)}
     <p class="note">الأثاث اللي اشتراه: ${v.owned.filter(id => S.cat.furniture.some(f => f.id === id)).map(id => esc(S.cat.furniture.find(f => f.id === id).name)).join('، ') || 'لسه مفيش'}</p>
     <p class="note">اللبس اللي اشتراه: ${v.owned.filter(id => clothById(id)).map(id => esc(clothById(id).name) + (v.equip[clothById(id).slot] === id ? ' (لابسه)' : '')).join('، ') || 'لسه مفيش'}</p></section>
@@ -476,6 +513,7 @@ function pageFor(route) {
   if (route.name === 'dm') return [dmPage(), '/friends'];
   if (route.name === 'admin' && v) return [adminPage(), '/admin'];
   if (route.name === 'character') return [characterPage(), '/character'];
+  if (route.name === 'wardrobe' && v) return [wardrobePage(), '/character'];
   if (route.name === 'log') return [logPage(), '/log'];
   if (route.name === 'account') return [accountPage(), '/account'];
   return [studyPage(), '/'];
@@ -590,6 +628,7 @@ async function pushToggle(on) {
 
 function parseRoute(p) {
   if (p === '/character') return { name: 'character' };
+  if (p === '/wardrobe') return { name: 'wardrobe' };
   if (p === '/log') return { name: 'log' };
   if (p === '/people') return { name: 'friends' };
   if (p === '/account') return { name: 'account' };
@@ -776,6 +815,7 @@ document.addEventListener('click', async e => {
     case 'authmode': U.authMode = d.v; U.err = ''; return render();
     case 'logview': U.logView = d.v; return render();
     case 'slot': U.slot = d.v; return render();
+    case 'info': U.info = U.info === d.k ? '' : d.k; return render();
     case 'ask': U.ask = true; return render();
     case 'cancelask': U.ask = false; U.draft = ''; return render();
     case 'joincall': {
@@ -1055,7 +1095,7 @@ function friendBtns(u, state, full) {
   if (state === 'friends') return `<a class="btn small" href="/m/${encodeURIComponent(u)}" data-link>رسالة</a>${full ? `<button class="small ghost" data-action="fr-remove" data-sure="1" data-u="${e}">شيل من الأصحاب</button>` : ''}`;
   return '';
 }
-const avatarOf = p => p.photoV ? `<img class="pimg" src="/api/photo/${encodeURIComponent(p.username)}?v=${p.photoV}" alt="" width="44" height="44" style="width:44px;height:44px">` : `<div class="pimg ph s44" aria-hidden="true">👤</div>`;
+const avatarOf = p => p.photoV ? `<img class="pimg" src="/api/photo/${encodeURIComponent(p.username)}?v=${p.photoV}" alt="" width="44" height="44" style="width:44px;height:44px">` : (p.equip && p.look ? `<span class="pimg ava44" aria-hidden="true">${avatar(p.equip, p.look, 44)}</span>` : `<div class="pimg ph s44" aria-hidden="true">👤</div>`);
 async function adminReload() {
   try { S.ui.admin = await api('GET', '/api/admin/users' + (S.ui.adminQ ? `?q=${encodeURIComponent(S.ui.adminQ)}` : '')); } catch (e) { toast(e.message, true); }
   if (S.route.name === 'admin') render();
