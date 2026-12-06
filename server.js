@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { openDb } from './db.js';
 import { createPush } from './push.js';
 import { catalog, clothes, furniture, foods, lookOptions, defaultLook, FOOD_TARGET } from './catalog.js';
-import { dayKey, keyAdd, weekStartKey, weekEndKey, noonOf, split, nextBoundary, validTz, streakStats, streakTier, hourIn, energyOf } from './logic.js';
+import { dayKey, keyAdd, weekStartKey, weekEndKey, noonOf, split, nextBoundary, validTz, streakStats, streakTier, hourIn, energyOf, makeQuestions } from './logic.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROD = process.env.NODE_ENV === 'production';
@@ -977,6 +977,58 @@ export async function createApp(db) {
     return { message: 'المهمة اتمسحت.' };
   }));
 
+  // ----- quiz: multiple choice questions built from a page the user types -----
+  // Runs fully on our own server: no AI service, no API key, no cost.
+  const quizMeta = r => ({ id: Number(r.id), title: r.title, count: JSON.parse(r.questions).length, createdAt: Number(r.created_at) });
+  app.get('/api/quiz', wrap(async (req, res) => {
+    const uid = await needUser(req);
+    const rows = await db.query(`SELECT q.id, q.title, q.questions, q.created_at,
+        (SELECT MAX(a.score) FROM quiz_attempts a WHERE a.quiz_id = q.id AND a.user_id = q.user_id) AS best,
+        (SELECT COUNT(*)::int FROM quiz_attempts a WHERE a.quiz_id = q.id AND a.user_id = q.user_id) AS tries
+      FROM quizzes q WHERE q.user_id = $1 AND q.deleted_at IS NULL ORDER BY q.created_at DESC LIMIT 40`, [uid]);
+    res.json({ quizzes: rows.map(r => ({ ...quizMeta(r), best: r.best === null ? null : Number(r.best), tries: Number(r.tries) })), now: clock() });
+  }));
+  app.post('/api/quiz', wrap(async (req, res) => {
+    const uid = await needUser(req);
+    limit(`quiz:${uid}`, 20, 60000);
+    const text = String(req.body?.text ?? '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim().slice(0, 8000);
+    if (text.replace(/\s/g, '').length < 60) throw bad('اكتب أو الزق نص الصفحة الأول — سطرين على الأقل.');
+    const count = Math.max(3, Math.min(20, Number(req.body?.count) || 8));
+    const qs = makeQuestions(text, { count });
+    if (qs.length < 2) throw bad('النص مش كفاية. زوّد كام جملة كمان وجرب تاني.');
+    const title = String(req.body?.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 80) || text.slice(0, 40);
+    const [row] = await db.query('INSERT INTO quizzes (user_id, title, source, questions, created_at) VALUES ($1,$2,$3,$4,$5) RETURNING id', [uid, title, text, JSON.stringify(qs), clock()]);
+    res.json({ id: Number(row.id), title, count: qs.length, now: clock() });
+  }));
+  app.get('/api/quiz/:id', wrap(async (req, res) => {
+    const uid = await needUser(req);
+    const id = Number(req.params.id);
+    const [row] = await db.query('SELECT id, title, questions, created_at FROM quizzes WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL', [id, uid]);
+    if (!row) throw new HttpError(404, 'الكويز ده مش موجود.');
+    const qs = JSON.parse(row.questions).map((x, i) => ({ n: i + 1, q: x.q, options: x.options }));
+    const [best] = await db.query('SELECT MAX(score) AS b, COUNT(*)::int AS t FROM quiz_attempts WHERE quiz_id = $1 AND user_id = $2', [id, uid]);
+    res.json({ quiz: { id: Number(row.id), title: row.title, createdAt: Number(row.created_at), questions: qs, best: best.b === null ? null : Number(best.b), tries: Number(best.t) }, now: clock() });
+  }));
+  app.post('/api/quiz/:id/submit', wrap(async (req, res) => {
+    const uid = await needUser(req);
+    const id = Number(req.params.id);
+    const [row] = await db.query('SELECT id, questions FROM quizzes WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL', [id, uid]);
+    if (!row) throw new HttpError(404, 'الكويز ده مش موجود.');
+    const qs = JSON.parse(row.questions);
+    const answers = Array.isArray(req.body?.answers) ? req.body.answers.map(v => Number(v)) : [];
+    const graded = qs.map((x, i) => ({ n: i + 1, ok: answers[i] === x.answer, correct: x.options[x.answer] }));
+    const score = graded.filter(g => g.ok).length;
+    await db.query('INSERT INTO quiz_attempts (quiz_id, user_id, score, total, created_at) VALUES ($1,$2,$3,$4,$5)', [id, uid, score, qs.length, clock()]);
+    res.json({ score, total: qs.length, graded, now: clock() });
+  }));
+  app.post('/api/quiz/:id/delete', wrap(async (req, res) => {
+    const uid = await needUser(req);
+    const id = Number(req.params.id);
+    const rows = await db.query('UPDATE quizzes SET deleted_at = $3 WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL RETURNING id', [id, uid, clock()]);
+    if (!rows.length) throw new HttpError(404, 'الكويز ده مش موجود.');
+    res.json({ ok: true, message: 'الكويز اتمسح.', now: clock() });
+  }));
+
   // ----- static -----
   app.get('/sw.js', (req, res) => {
     res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
@@ -1208,7 +1260,7 @@ export async function createApp(db) {
     await db.query('DELETE FROM auth_tokens WHERE user_id = $1', [u.id]);
     res.json({ ok: true, message: 'طلعناه من كل الأجهزة.' });
   }));
-  app.get(['/', '/character', '/log', '/people', '/account', '/tasks', '/groups', '/friends', '/m/:name', '/g/:id', '/g/:id/chat', '/join/:code', '/u/:name', '/wardrobe', '/admin'], (req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.sendFile(path.join(__dirname, 'public', 'index.html')); });
+  app.get(['/', '/character', '/log', '/people', '/account', '/tasks', '/groups', '/friends', '/m/:name', '/g/:id', '/g/:id/chat', '/join/:code', '/u/:name', '/wardrobe', '/quiz', '/quiz/:id', '/admin'], (req, res) => { res.setHeader('Cache-Control', 'no-cache'); res.sendFile(path.join(__dirname, 'public', 'index.html')); });
   app.use('/api', (req, res) => res.status(404).json({ error: 'مش موجود.' }));
   app.use((err, req, res, next) => {
     if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
