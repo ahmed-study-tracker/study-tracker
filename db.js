@@ -104,6 +104,13 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS blocked_reason TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS blocked_by BIGINT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS push_enabled BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS streak_nudge_day TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS streak_seed_day TEXT;
+-- One-off launch seed: study day 2026-12-05 starts the streak for every account
+-- that studied that day, whether or not it reached the target. Guarded so it
+-- applies once per account and never touches sessions or targets.
+UPDATE users SET streak_seed_day = '2026-12-05'
+ WHERE streak_seed_day IS NULL
+   AND EXISTS (SELECT 1 FROM study_sessions s WHERE s.user_id = users.id AND s.day = '2026-12-05' AND s.deleted_at IS NULL);
 CREATE TABLE IF NOT EXISTS push_subs (
   id BIGSERIAL PRIMARY KEY,
   user_id BIGINT NOT NULL REFERENCES users(id),
