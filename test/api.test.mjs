@@ -550,48 +550,49 @@ test('admin: block, unblock, roles, force logout, protected account', async () =
 
 });
 
-test('owner keeps every power; an appointed admin only manages ordinary users', async () => {
+test('admins have full power over everyone except the owner, who is untouchable', async () => {
   const owner = new Client();
   assert.equal((await owner.post('/api/login', { username: 'adminboss', password: 'password123' })).status, 200);
   const deputy = await reg('deputy1');
+  const deputy2 = await reg('deputy2');
   const rando = await reg('rando1');
   const target = await reg('target1');
-  // the owner appoints an admin
   assert.equal((await owner.post('/api/admin/role', { username: 'deputy1', admin: true })).status, 200);
   assert.equal((await deputy.get('/api/me')).json.view.user.owner, false);
   assert.equal((await deputy.get('/api/me')).json.view.user.admin, true);
+  assert.equal((await owner.get('/api/me')).json.view.user.owner, true);
   // plain users and visitors get nothing
   for (const c of [rando, new Client()]) {
     const st = (await c.get('/api/admin/users')).status;
     assert.ok(st === 403 || st === 401, 'list ' + st);
-    for (const [u, b] of [['block', { username: 'target1' }], ['unblock', { username: 'target1' }], ['role', { username: 'target1', admin: true }], ['logout', { username: 'target1' }]]) {
-      const s2 = (await c.post('/api/admin/' + u, b)).status;
+    for (const [u, bd] of [['block', { username: 'target1' }], ['unblock', { username: 'target1' }], ['role', { username: 'target1', admin: true }], ['logout', { username: 'target1' }]]) {
+      const s2 = (await c.post('/api/admin/' + u, bd)).status;
       assert.ok(s2 === 403 || s2 === 401, u + ' ' + s2);
     }
   }
-  // the appointed admin can see and block/unblock ordinary users
+  // an appointed admin can do everything to everyone else
   let r = await deputy.get('/api/admin/users');
   assert.equal(r.status, 200);
-  assert.equal(r.json.meOwner, false);
   assert.equal(r.json.users.find(u => u.username === 'adminboss').owner, true);
   assert.equal((await deputy.post('/api/admin/block', { username: 'target1' })).status, 200);
   assert.equal((await target.get('/api/me')).status, 401);
   assert.equal((await deputy.post('/api/admin/unblock', { username: 'target1' })).status, 200);
-  // but never roles, force-logout, other admins, or anything on the owner
-  assert.equal((await deputy.post('/api/admin/role', { username: 'rando1', admin: true })).status, 403);
-  assert.equal((await deputy.post('/api/admin/role', { username: 'deputy1', admin: false })).status, 403);
-  assert.equal((await deputy.post('/api/admin/role', { username: 'adminboss', admin: false })).status, 403);
-  assert.equal((await deputy.post('/api/admin/logout', { username: 'rando1' })).status, 403);
-  assert.equal((await deputy.post('/api/admin/block', { username: 'adminboss' })).status, 403);
-  assert.equal((await deputy.post('/api/admin/unblock', { username: 'adminboss' })).status, 403);
-  assert.equal((await deputy.post('/api/admin/logout', { username: 'adminboss' })).status, 403);
-  assert.equal((await deputy.post('/api/admin/block', { username: 'deputy1' })).status, 400);
-  // the owner is safe even from the owner's own mistakes
-  assert.equal((await owner.post('/api/admin/role', { username: 'adminboss', admin: false })).status, 403);
-  assert.equal((await owner.post('/api/admin/block', { username: 'adminboss' })).status, 403);
-  assert.equal((await owner.get('/api/admin/users')).json.meOwner, true);
+  assert.equal((await deputy.post('/api/admin/role', { username: 'deputy2', admin: true })).status, 200);
+  assert.equal((await deputy2.get('/api/admin/users')).status, 200);
+  assert.equal((await deputy.post('/api/admin/role', { username: 'deputy2', admin: false })).status, 200);
+  assert.equal((await deputy2.get('/api/admin/users')).status, 403);
+  assert.equal((await deputy.post('/api/admin/logout', { username: 'rando1' })).status, 200);
+  // but nothing on the owner, from an admin or from the owner's own hand
+  for (const c of [deputy, owner]) {
+    assert.equal((await c.post('/api/admin/role', { username: 'adminboss', admin: false })).status, 403);
+    assert.equal((await c.post('/api/admin/role', { username: 'adminboss', admin: true })).status, 403);
+    assert.equal((await c.post('/api/admin/block', { username: 'adminboss' })).status, 403);
+    assert.equal((await c.post('/api/admin/unblock', { username: 'adminboss' })).status, 403);
+    assert.equal((await c.post('/api/admin/logout', { username: 'adminboss' })).status, 403);
+  }
   assert.equal((await owner.get('/api/me')).json.view.user.admin, true);
-  // the owner can still take the appointment back
+  assert.equal((await owner.get('/api/admin/users')).json.meOwner, true);
+  // an admin can take another admin's role back, and the owner can too
   assert.equal((await owner.post('/api/admin/role', { username: 'deputy1', admin: false })).status, 200);
   assert.equal((await deputy.get('/api/admin/users')).status, 403);
 });
