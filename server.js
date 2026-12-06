@@ -242,8 +242,8 @@ export async function createApp(db) {
     if (!isAdminRow(u)) throw new HttpError(403, 'الصفحة دي للإدارة بس.');
     return uid;
   }
-  // Role changes and force-logout are owner-only. Listing, blocking and unblocking
-  // ordinary users is open to appointed admins, but never against the owner.
+  // Admins (appointed by an admin or the owner) can manage any account, but nobody
+  // can touch the owner: every admin endpoint refuses the owner as a target.
   async function needOwner(req) {
     const uid = await needUser(req);
     const [u] = await db.query('SELECT username FROM users WHERE id = $1', [uid]);
@@ -1310,7 +1310,7 @@ export async function createApp(db) {
     res.json({ ok: true, message: 'الحساب اشتغل تاني.' });
   }));
   app.post('/api/admin/role', wrap(async (req, res) => {
-    const uid = await needOwner(req);
+    const uid = await needAdmin(req);
     const u = await adminUser(req.body.username);
     const on = !!req.body.admin;
     if (isOwnerName(u.username)) throw new HttpError(403, 'صاحب التطبيق محدش يقدر يغيّر دوره.');
@@ -1319,7 +1319,7 @@ export async function createApp(db) {
     res.json({ ok: true, message: on ? 'بقى أدمن.' : 'شيلنا صلاحية الأدمن.' });
   }));
   app.post('/api/admin/logout', wrap(async (req, res) => {
-    await needOwner(req);
+    await needAdmin(req);
     const u = await adminUser(req.body.username);
     if (isOwnerName(u.username)) throw new HttpError(403, 'صاحب التطبيق محدش يقدر يعمل فيه حاجة.');
     await db.query('DELETE FROM auth_tokens WHERE user_id = $1', [u.id]);
