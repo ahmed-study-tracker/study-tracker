@@ -930,6 +930,42 @@ export async function createApp(db) {
   const streakTimer = setInterval(() => { void sweepStreak(); }, 60000);
   if (streakTimer.unref) streakTimer.unref();
   app.locals.sweepStreak = sweepStreak; // tests call this instead of waiting a minute
+
+  // ----- character in danger -----
+  // If the character already missed a day of food (strikes = 1) and has not been
+  // fed enough today, the next study-day close kills it. Three pushes a day at
+  // 11:00, 18:00 and 23:00 (the user's own timezone) say so. A sleeping free
+  // instance can wake late, so a slot still counts for 3 hours after its start.
+  // The user row remembers the last slot that was handled, so it never repeats.
+  const PET_SLOTS = [11, 18, 23];
+  async function sweepPetDanger() {
+    try {
+      const now = clock();
+      const rows = await db.query(`SELECT u.id, u.tz, u.pet_nudge FROM users u WHERE u.push_enabled = TRUE AND u.blocked_at IS NULL AND EXISTS (SELECT 1 FROM push_subs p WHERE p.user_id = u.id)`);
+      for (const r of rows) {
+        const tz = validTz(r.tz) ? r.tz : DEFAULT_TZ;
+        const hour = hourIn(now, tz);
+        const slot = [...PET_SLOTS].reverse().find(h => hour >= h && hour < h + 3);
+        if (slot === undefined) continue;
+        const key = `${dayKey(now, tz)}|${slot}`;
+        if (r.pet_nudge === key) continue;
+        await db.query('UPDATE users SET pet_nudge = $2 WHERE id = $1', [r.id, key]);
+        const ctx = await loadUser(db.query, r.id, now);
+        if (!ctx) continue;
+        const pet = ctx.state.pet;
+        const fed = pet.meals.filter(m => m[0] === ctx.today).reduce((a, m) => a + m[2], 0) >= FOOD_TARGET;
+        if (!(pet.strikes >= 1) || fed) continue;
+        await push.send([r.id], {
+          title: 'الشخصية هتموت!',
+          body: 'لسه ما أكلتهاش النهاردة. لو اليوم خلص من غير أكل هتموت وكل اللي اشتريته هيضيع. أكّلها دلوقتي.',
+          url: '/character', tag: 'pet-danger',
+        });
+      }
+    } catch {}
+  }
+  const petTimer = setInterval(() => { void sweepPetDanger(); }, 60000);
+  if (petTimer.unref) petTimer.unref();
+  app.locals.sweepPetDanger = sweepPetDanger; // tests call this instead of waiting a minute
   app.get('/api/push/state', wrap(async (req, res) => {
     const uid = await needUser(req);
     const [u] = await db.query('SELECT push_enabled FROM users WHERE id = $1', [uid]);
