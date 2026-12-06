@@ -259,6 +259,17 @@ function profilePage() {
     <p class="note">اللبس اللي اشتراه: ${v.owned.filter(id => clothById(id)).map(id => esc(clothById(id).name) + (v.equip[clothById(id).slot] === id ? ' (لابسه)' : '')).join('، ') || 'لسه مفيش'}</p></section>
   <section class="card"><h2>السجل</h2>${logHtml(v)}</section>`;
 }
+function pushCard() {
+  const P = S.ui.push;
+  if (!P) return '<p class="loading">جاري التحميل…</p>';
+  if (P.error) return `<p class="note">${esc(P.error)}</p>`;
+  if (!pushSupported()) return `<p class="note">${isIOS() ? 'الإشعارات على الآيفون بتشتغل لما تضيف التطبيق على الشاشة الرئيسية (iOS 16.4 وأحدث) وتفتحه من الأيقونة.' : 'المتصفح ده مش بيدعم الإشعارات.'}</p>`;
+  if (isIOS() && !standalone()) return '<p class="note">انت فاتح التطبيق من المتصفح. ضيفه على الشاشة الرئيسية وافتحه من الأيقونة عشان الإشعارات تشتغل على الآيفون.</p>';
+  if (!P.ready) return '<p class="note">الإشعارات مش متظبطة على السيرفر دلوقتي. جرّب تاني بعدين.</p>';
+  return `<p class="note">هنبعتلك إشعار لما يجيلك رسالة خاصة، أو طلب صداقة، أو رسالة في جروب. وكمان لو وقفت العداد، هنفكّرك كل نص ساعة لحد ما تبدأ جلسة تانية.</p>
+    <div class="actions"><button class="${P.on ? 'danger' : 'primary'}" data-action="pushtoggle" data-on="${P.on ? '0' : '1'}">${P.on ? 'اقفل الإشعارات' : 'فعّل الإشعارات'}</button></div>
+    ${P.on ? `<p class="note">شغالة على ${ar(P.devices || 0)} جهاز.</p>` : ''}`;
+}
 function accountPage() {
   const v = S.view, U = S.ui;
   const link = `${location.origin}/u/${encodeURIComponent(v.user.username)}`;
@@ -266,6 +277,7 @@ function accountPage() {
     <div class="callout public"><b>ملفك عام</b>أي حد يفتح اللينك ده يشوف مذاكرتك: <a href="/u/${encodeURIComponent(v.user.username)}" data-link dir="ltr">${esc(link)}</a><div class="actions"><button class="small" data-action="copylink" data-v="${esc(link)}">انسخ اللينك</button></div></div>
     <div class="photobox">${v.user.photoV ? `<img class="pimg" src="/api/photo/${encodeURIComponent(v.user.username)}?v=${v.user.photoV}" alt="صورتك" width="96" height="96">` : '<div class="pimg ph" aria-hidden="true">📷</div>'}<div><b>صورة البروفايل</b><p class="note">بتظهر لكل الناس: في ملفك، وقايمة الناس، والجروبات والشات.</p><div class="actions"><label class="btn small" for="photo-file">${v.user.photoV ? 'غيّر الصورة' : 'اختار صورة'}</label><input id="photo-file" class="vh" type="file" accept="image/*" data-photo="1">${v.user.photoV ? '<button class="small ghost" data-action="rmphoto">شيل الصورة</button>' : ''}</div></div></div>
     <form data-form="name"><label class="f" for="dn">الاسم اللي بيظهر للناس</label><input id="dn" type="text" name="displayName" maxlength="30" value="${esc(v.user.displayName)}"><div class="actions"><button class="primary" type="submit">احفظ الاسم</button></div></form></section>
+  <section class="card"><h2>الإشعارات</h2>${pushCard()}</section>
   <section class="card"><h2>نسخة احتياطية</h2><p class="note">بياناتك متخزنة على السيرفر وبتظهر على أي جهاز تدخل منه. دي نسخة إضافية على ملف، وبنفس شكل نسخة الصفحة القديمة، فتقدر ترجّع بيها بيانات الصفحة القديمة.</p>
     <div class="actions"><a class="btn" href="/api/export" download="study-backup.json">نزّل نسخة احتياطية</a></div>
     <p class="note">للاسترجاع: الصق النص هنا. الاسترجاع بيحط النسخة مكان بياناتك الحالية، وبياناتك الحالية بتتحفظ في السيرفر قبلها ومبتتمسحش.</p>
@@ -466,6 +478,49 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // ---------- routing ----------
+// ----- notifications -----
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const standalone = () => (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+  navigator.serviceWorker.addEventListener('message', e => { if (e.data && e.data.go) go(e.data.go); });
+}
+function urlKey(base64) {
+  const pad = '='.repeat((4 - base64.length % 4) % 4);
+  const raw = atob((base64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+async function pushLoad() {
+  try { S.ui.push = await api('GET', '/api/push/state'); } catch (e) { S.ui.push = { error: e.message }; }
+  if (S.route.name === 'account') render();
+}
+async function pushToggle(on) {
+  if (!pushSupported()) return toast(isIOS() ? 'الإشعارات على الآيفون بتشتغل بس لما تضيف التطبيق على الشاشة الرئيسية وتفتحه من هناك.' : 'المتصفح ده مش بيدعم الإشعارات.', true);
+  if (isIOS() && !standalone()) return toast('افتح التطبيق من الأيقونة اللي على الشاشة الرئيسية الأول، وبعدين فعّل الإشعارات.', true);
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    if (on) {
+      const perm = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+      if (perm !== 'granted') return toast('لازم توافق على الإشعارات من المتصفح.', true);
+      const st = S.ui.push || {};
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlKey(st.key || '') });
+      await api('POST', '/api/push/subscribe', { subscription: sub.toJSON() });
+      await api('POST', '/api/push/settings', { on: true });
+      toast('الإشعارات اتفعلت على الجهاز ده.');
+    } else {
+      const sub = await reg.pushManager.getSubscription();
+      if (sub) { const ep = sub.endpoint; try { await sub.unsubscribe(); } catch {} await api('POST', '/api/push/unsubscribe', { endpoint: ep }); }
+      await api('POST', '/api/push/settings', { on: false });
+      toast('الإشعارات اتقفلت.');
+    }
+    await pushLoad();
+  } catch (e) { toast(e.message || 'مقدرناش نظبط الإشعارات.', true); }
+}
+
 function parseRoute(p) {
   if (p === '/character') return { name: 'character' };
   if (p === '/log') return { name: 'log' };
@@ -498,6 +553,11 @@ async function go(path, push = true) {
     S.ui.admin = null; render();
     try { S.ui.admin = await api('GET', '/api/admin/users' + (S.ui.adminQ ? `?q=${encodeURIComponent(S.ui.adminQ)}` : '')); } catch (e) { S.ui.admin = { error: e.message }; }
     if (S.route.name === 'admin') render();
+    return;
+  }
+  if (S.route.name === 'account' && S.view) {
+    S.ui.push = null; render();
+    await pushLoad();
     return;
   }
   if (S.route.name === 'friends' && S.view) {
@@ -630,6 +690,7 @@ document.addEventListener('click', async e => {
       try { await api('POST', `/api/dm/${encodeURIComponent(U.dm.user)}/messages/${Number(d.id)}/delete`, {}); const m = U.dm.msgs.find(x => x.id === Number(d.id)); if (m) { m.deleted = true; m.body = ''; m.photo = false; m.audio = false; } const el = document.getElementById('dmlist'); if (el) el.innerHTML = dmHtml(U.dm); toast('اتمسحت.'); } catch (err) { toast(err.message, true); }
       return;
     }
+    case 'pushtoggle': await pushToggle(d.on === '1'); return;
     case 'adm-block': { const r = prompt('سبب الحظر (اختياري):'); try { const out = await api('POST', '/api/admin/block', { username: d.u, reason: r || '' }); toast(out.message || 'اتحظر.'); await adminReload(); } catch (err) { toast(err.message, true); } return; }
     case 'adm-unblock': try { const out = await api('POST', '/api/admin/unblock', { username: d.u }); toast(out.message || 'اتفك الحظر.'); await adminReload(); } catch (err) { toast(err.message, true); } return;
     case 'adm-out': if (!confirm(`نطلّع ${d.u} من كل الأجهزة؟`)) return; try { const out = await api('POST', '/api/admin/logout', { username: d.u }); toast(out.message || 'خرج.'); } catch (err) { toast(err.message, true); } return;
