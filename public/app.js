@@ -184,28 +184,39 @@ function authPage() {
   </section></div>`;
 }
 // ---------- study streak ----------
-const STREAK_NAMES = ['بداية', 'شرارة', 'لهب', 'نار', 'لهب أزرق', 'أسطورة'];
-function streakBadge(st, big) {
-  const t = Math.max(0, Math.min(5, Number(st && st.tier) || 0));
+const STREAK_NAMES = ['بداية', 'ذهبي', 'ناري', 'بنفسجي', 'جليدي', 'بلاتيني', 'أسطوري'];
+const STREAK_MAX = 6;
+const streakTierOf = st => Math.max(0, Math.min(STREAK_MAX, Number(st && st.tier) || 0));
+// Western digits on purpose: Arabic-Indic zero reads like a stray diamond on some phones.
+const streakNum = n => String(Math.max(0, Math.trunc(Number(n) || 0)));
+const STREAK_FLAME = '<span class="flame" aria-hidden="true"><svg viewBox="0 0 48 64"><path class="fo" d="M24 3c6 10 15 14 15 25 0 12-7 21-15 21S9 40 9 28C9 18 16 14 20 5c1 5 2 8 4 10 2-4 2-8 0-12z"/><path class="fi" d="M24 27c3 5 7 7 7 13 0 6-3 10-7 10s-7-4-7-10c0-5 4-8 7-13z"/></svg></span>';
+const STREAK_CROWN = '<span class="crown" aria-hidden="true"><svg viewBox="0 0 26 14"><path d="M1.5 12.5 L2.8 3 L7.6 7.6 L13 1 L18.4 7.6 L23.2 3 L24.5 12.5 Z"/></svg></span>';
+const STREAK_CHEV = '<svg class="chev" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
+function streakRow(st, open) {
+  const t = streakTierOf(st);
   const n = Number(st && st.current) || 0;
-  return `<div class="streak t${t}${big ? ' big' : ''}" role="img" aria-label="سلسلة ${ar(n)} يوم ورا بعض">
-    <span class="flame" aria-hidden="true"><svg viewBox="0 0 48 64"><path class="fo" d="M24 3c6 10 15 14 15 25 0 12-7 21-15 21S9 40 9 28C9 18 16 14 20 5c1 5 2 8 4 10 2-4 2-8 0-12z"/><path class="fi" d="M24 27c3 5 7 7 7 13 0 6-3 10-7 10s-7-4-7-10c0-5 4-8 7-13z"/></svg></span>
-    <span class="snum"><b>${ar(n)}</b><i>${n === 1 ? 'يوم' : 'أيام'} ورا بعض</i></span></div>`;
+  return `<button class="streakbar t${t}" data-action="streaktoggle" aria-expanded="${open ? 'true' : 'false'}" aria-label="سلسلة المذاكرة: ${streakNum(n)} يوم">
+    ${STREAK_FLAME}${t >= STREAK_MAX ? STREAK_CROWN : ''}<b class="snum">${streakNum(n)}</b><span class="stier">${STREAK_NAMES[t]}</span>${STREAK_CHEV}</button>`;
 }
-function streakCard(v) {
-  const st = v.streak || { current: 0, best: 0, tier: 0, todayReached: false, atRisk: false };
-  const t = Math.max(0, Math.min(5, Number(st.tier) || 0));
-  const best = Number(st.best) || 0;
-  const line = st.todayReached
+function streakDetail(st) {
+  const t = streakTierOf(st);
+  const best = Number(st && st.best) || 0;
+  const line = st && st.todayReached
     ? `<span class="sok">${CHECK_SVG}هدف النهاردة اتحقق</span>`
-    : st.atRisk
+    : st && st.atRisk
       ? '<span class="swarn">لسه محققتش هدف النهاردة، كمّل قبل ما اليوم يخلص</span>'
       : '<span class="snote">حقّق هدف النهاردة وابدأ سلسلة جديدة</span>';
-  return `<section class="card streakcard t${t}">
-    <div class="shead"><h2>سلسلة المذاكرة</h2><span class="stier">${STREAK_NAMES[t]}</span></div>
-    <div class="sbody">${streakBadge(st, true)}<div class="smeta"><div class="sbest">أطول سلسلة: <b>${ar(best)}</b> ${best === 1 ? 'يوم' : 'أيام'}</div>${line}</div></div>
-    <p class="note">السلسلة بتزيد كل يوم توصل فيه لهدف اليوم (اليوم من ٥ الفجر لـ٥ الفجر). لو يوم عدّى من غير ما توصل للهدف، السلسلة بتبدأ من صفر. كل ١٠ أيام شكل الشعلة بيتطور.</p>
-  </section>`;
+  const tiers = STREAK_NAMES.slice(1).map((nm, i) => `<span class="tchip t${i + 1}${t === i + 1 ? ' on' : ''}">${i === STREAK_MAX - 1 ? '٦٠+' : (i + 1) * 10} ${nm}</span>`).join('');
+  return `<div class="streakdet">
+    <div class="srow2"><span class="sbest">أطول سلسلة: <b>${streakNum(best)}</b></span>${line}</div>
+    <p class="note">السلسلة بتزيد كل يوم توصل فيه لهدف اليوم (اليوم من ٥ الفجر لـ٥ الفجر). لو يوم عدّى من غير ما توصل للهدف، السلسلة بتبدأ من صفر. الشعلة بتتطور كل ١٠ أيام.</p>
+    <div class="tiers">${tiers}</div>
+  </div>`;
+}
+function streakBar(v, key) {
+  const st = (v && v.streak) || { current: 0, best: 0, tier: 0 };
+  const open = S.ui.streakOpen === (key || 'main');
+  return `<div class="streakwrap t${streakTierOf(st)}">${streakRow(st, open)}${open ? streakDetail(st) : ''}</div>`;
 }
 function studyPage() {
   const v = S.view, U = S.ui;
@@ -214,7 +225,7 @@ function studyPage() {
   const sess = v.todaySessions || [];
   const manual = v.manual || [];
   const dayOpts = [0, 1, 2, 3, 4, 5, 6].map(i => `<button type="button" data-action="mday" data-v="${i}" aria-pressed="${U.mDay === String(i)}">${i === 0 ? 'النهارده' : i === 1 ? 'امبارح' : ar(i) + ' أيام فاتت'}</button>`).join('');
-  return `${streakCard(v)}<section class="card"><h2>النهارده</h2>
+  return `${streakBar(v)}<section class="card"><h2>النهارده</h2>
     <div class="clock" id="clock" aria-live="off">${clock(v.todayMs)}</div>
     <p class="note"><span id="runstate">${run ? 'العداد شغال' : 'العداد واقف'}</span>. اليوم بيبدأ ٥ الفجر وبيتصفر ٥ الفجر اللي بعده.</p>
     <div class="actions">${!run ? (U.ask ? '' : '<button class="primary big" data-action="ask">ابدأ المذاكرة</button>') : '<button class="big" data-action="stop">وقّف</button>'}</div>
@@ -278,7 +289,7 @@ function profilePage() {
     ${v.friend && v.friend !== 'self' ? `<div class="actions friendbar">${friendBtns(v.user.username, v.friend, true)}</div>` : ''}
     ${run ? `<p class="note live-line">🟢 بيذاكر دلوقتي: <strong>${esc(subjName(run.subject))}</strong> · ${liveEl(run.since)}</p>` : ''}
     <div class="stats"><div class="stat"><b>${hoursText(v.allMs)}</b>إجمالي المذاكرة</div><div class="stat"><b>${ar(v.studiedDays)}</b>يوم ذاكره</div><div class="stat"><b>${hoursText(v.week.ms)}</b>الأسبوع ده</div><div class="stat"><b>${hoursText(v.todayMs)}</b>النهارده</div></div>
-    <div class="pstreak t${Math.max(0, Math.min(5, Number(v.streak && v.streak.tier) || 0))}">${streakBadge(v.streak)}<div class="smeta"><div class="sbest"><span class="stier">${STREAK_NAMES[Math.max(0, Math.min(5, Number(v.streak && v.streak.tier) || 0))]}</span> أطول سلسلة: <b>${ar(Number(v.streak && v.streak.best) || 0)}</b></div><span class="snote">${v.streak && v.streak.todayReached ? 'هدف النهارده اتحقق' : 'سلسلة أيام متصلة وصل فيها لهدفه اليومي'}</span></div></div></section>
+    ${streakBar(v, 'profile')}</section>
   <section class="card"><h2>المواضيع</h2>${v.subjectsTotal.length ? v.subjectsTotal.map(s => row(subjName(s.name), '', hoursText(s.ms))).join('') : '<p class="note">لسه مفيش مواضيع.</p>'}</section>
   <section class="card"><h2>الشخصية</h2><div class="preview">${avatar(v.equip, v.look, 120)}<div class="money"><span>معاه</span><b>${ar(v.balance)}</b><span>دولار</span></div></div>
     <p class="note">${moneyLines(v)}</p>${petBlock(v)}
@@ -829,6 +840,7 @@ document.addEventListener('click', async e => {
     }
     case 'tasknew': U.taskForm = true; render(); window.scrollTo(0, 0); return;
     case 'taskclose': U.taskForm = false; render(); return;
+    case 'streaktoggle': { const k = S.route && S.route.name === 'profile' ? 'profile' : 'main'; S.ui.streakOpen = S.ui.streakOpen === k ? '' : k; return void render(true); }
     case 'taskdone': return void act('/api/tasks/done', { id: Number(d.id), done: d.done === '1' });
     case 'taskdel': return void act('/api/tasks/delete', { id: Number(d.id) });
     case 'logout': await api('POST', '/api/logout', {}); S.view = null; Object.assign(S.ui, { ask: false, manualOpen: false }); return go('/');
