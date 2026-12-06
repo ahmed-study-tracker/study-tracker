@@ -183,6 +183,30 @@ function authPage() {
   ${reg ? `<div class="callout public"><b>الملف بتاعك عام</b>أي حد معاه لينك ملفك أو بيدوّر باسمك يقدر يفتحه ويشوف ساعات مذاكرتك والمواضيع والأيام والسجل والشخصية والفلوس. الباسورد والإعدادات بس خاصة بيك. هتاخد كود استرجاع مرة واحدة بعد ما تعمل الحساب، احفظه عشان لو نسيت الباسورد.</div>` : `<p class="note" style="text-align:center"><a href="#" data-action="forgot">نسيت الباسورد؟</a></p>`}
   </section></div>`;
 }
+// ---------- study streak ----------
+const STREAK_NAMES = ['بداية', 'شرارة', 'لهب', 'نار', 'لهب أزرق', 'أسطورة'];
+function streakBadge(st, big) {
+  const t = Math.max(0, Math.min(5, Number(st && st.tier) || 0));
+  const n = Number(st && st.current) || 0;
+  return `<div class="streak t${t}${big ? ' big' : ''}" role="img" aria-label="سلسلة ${ar(n)} يوم ورا بعض">
+    <span class="flame" aria-hidden="true"><svg viewBox="0 0 48 64"><path class="fo" d="M24 3c6 10 15 14 15 25 0 12-7 21-15 21S9 40 9 28C9 18 16 14 20 5c1 5 2 8 4 10 2-4 2-8 0-12z"/><path class="fi" d="M24 27c3 5 7 7 7 13 0 6-3 10-7 10s-7-4-7-10c0-5 4-8 7-13z"/></svg></span>
+    <span class="snum"><b>${ar(n)}</b><i>${n === 1 ? 'يوم' : 'أيام'} ورا بعض</i></span></div>`;
+}
+function streakCard(v) {
+  const st = v.streak || { current: 0, best: 0, tier: 0, todayReached: false, atRisk: false };
+  const t = Math.max(0, Math.min(5, Number(st.tier) || 0));
+  const best = Number(st.best) || 0;
+  const line = st.todayReached
+    ? `<span class="sok">${CHECK_SVG}هدف النهاردة اتحقق</span>`
+    : st.atRisk
+      ? '<span class="swarn">لسه محققتش هدف النهاردة، كمّل قبل ما اليوم يخلص</span>'
+      : '<span class="snote">حقّق هدف النهاردة وابدأ سلسلة جديدة</span>';
+  return `<section class="card streakcard t${t}">
+    <div class="shead"><h2>سلسلة المذاكرة</h2><span class="stier">${STREAK_NAMES[t]}</span></div>
+    <div class="sbody">${streakBadge(st, true)}<div class="smeta"><div class="sbest">أطول سلسلة: <b>${ar(best)}</b> ${best === 1 ? 'يوم' : 'أيام'}</div>${line}</div></div>
+    <p class="note">السلسلة بتزيد كل يوم توصل فيه لهدف اليوم (اليوم من ٥ الفجر لـ٥ الفجر). لو يوم عدّى من غير ما توصل للهدف، السلسلة بتبدأ من صفر. كل ١٠ أيام شكل الشعلة بيتطور.</p>
+  </section>`;
+}
 function studyPage() {
   const v = S.view, U = S.ui;
   const run = v.running;
@@ -190,7 +214,7 @@ function studyPage() {
   const sess = v.todaySessions || [];
   const manual = v.manual || [];
   const dayOpts = [0, 1, 2, 3, 4, 5, 6].map(i => `<button type="button" data-action="mday" data-v="${i}" aria-pressed="${U.mDay === String(i)}">${i === 0 ? 'النهارده' : i === 1 ? 'امبارح' : ar(i) + ' أيام فاتت'}</button>`).join('');
-  return `<section class="card"><h2>النهارده</h2>
+  return `${streakCard(v)}<section class="card"><h2>النهارده</h2>
     <div class="clock" id="clock" aria-live="off">${clock(v.todayMs)}</div>
     <p class="note"><span id="runstate">${run ? 'العداد شغال' : 'العداد واقف'}</span>. اليوم بيبدأ ٥ الفجر وبيتصفر ٥ الفجر اللي بعده.</p>
     <div class="actions">${!run ? (U.ask ? '' : '<button class="primary big" data-action="ask">ابدأ المذاكرة</button>') : '<button class="big" data-action="stop">وقّف</button>'}</div>
@@ -253,7 +277,8 @@ function profilePage() {
     <div class="callout public"><b>ملف عام</b>أي حد معاه اللينك يقدر يشوف الصفحة دي. اللي ظاهر هنا: الساعات والمواضيع والأيام والسجل والشخصية واللبس والأثاث والفلوس.</div>
     ${v.friend && v.friend !== 'self' ? `<div class="actions friendbar">${friendBtns(v.user.username, v.friend, true)}</div>` : ''}
     ${run ? `<p class="note live-line">🟢 بيذاكر دلوقتي: <strong>${esc(subjName(run.subject))}</strong> · ${liveEl(run.since)}</p>` : ''}
-    <div class="stats"><div class="stat"><b>${hoursText(v.allMs)}</b>إجمالي المذاكرة</div><div class="stat"><b>${ar(v.studiedDays)}</b>يوم ذاكره</div><div class="stat"><b>${hoursText(v.week.ms)}</b>الأسبوع ده</div><div class="stat"><b>${hoursText(v.todayMs)}</b>النهارده</div></div></section>
+    <div class="stats"><div class="stat"><b>${hoursText(v.allMs)}</b>إجمالي المذاكرة</div><div class="stat"><b>${ar(v.studiedDays)}</b>يوم ذاكره</div><div class="stat"><b>${hoursText(v.week.ms)}</b>الأسبوع ده</div><div class="stat"><b>${hoursText(v.todayMs)}</b>النهارده</div></div>
+    <div class="pstreak t${Math.max(0, Math.min(5, Number(v.streak && v.streak.tier) || 0))}">${streakBadge(v.streak)}<div class="smeta"><div class="sbest"><span class="stier">${STREAK_NAMES[Math.max(0, Math.min(5, Number(v.streak && v.streak.tier) || 0))]}</span> أطول سلسلة: <b>${ar(Number(v.streak && v.streak.best) || 0)}</b></div><span class="snote">${v.streak && v.streak.todayReached ? 'هدف النهارده اتحقق' : 'سلسلة أيام متصلة وصل فيها لهدفه اليومي'}</span></div></div></section>
   <section class="card"><h2>المواضيع</h2>${v.subjectsTotal.length ? v.subjectsTotal.map(s => row(subjName(s.name), '', hoursText(s.ms))).join('') : '<p class="note">لسه مفيش مواضيع.</p>'}</section>
   <section class="card"><h2>الشخصية</h2><div class="preview">${avatar(v.equip, v.look, 120)}<div class="money"><span>معاه</span><b>${ar(v.balance)}</b><span>دولار</span></div></div>
     <p class="note">${moneyLines(v)}</p>${petBlock(v)}
@@ -269,7 +294,7 @@ function pushCard() {
   if (!pushSupported()) return `<p class="note">${isIOS() ? 'الإشعارات على الآيفون بتشتغل لما تضيف التطبيق على الشاشة الرئيسية (iOS 16.4 وأحدث) وتفتحه من الأيقونة.' : 'المتصفح ده مش بيدعم الإشعارات.'}</p>`;
   if (isIOS() && !standalone()) return '<p class="note">انت فاتح التطبيق من المتصفح. ضيفه على الشاشة الرئيسية وافتحه من الأيقونة عشان الإشعارات تشتغل على الآيفون.</p>';
   if (!P.ready) return '<p class="note">الإشعارات مش متظبطة على السيرفر دلوقتي. جرّب تاني بعدين.</p>';
-  return `<p class="note">هنبعتلك إشعار لما يجيلك رسالة خاصة، أو طلب صداقة، أو رسالة في جروب. وكمان لو وقفت العداد، هنفكّرك كل نص ساعة لحد ما تبدأ جلسة تانية.</p>
+  return `<p class="note">هنبعتلك إشعار لما يجيلك رسالة خاصة، أو طلب صداقة، أو رسالة في جروب. وكمان لو وقفت العداد، هنفكّرك كل نص ساعة لحد ما تبدأ جلسة تانية. وكمان بالليل، لو لسه محققتش هدف اليوم وسلسلتك على وشك تنكسر، هنبعتلك تنبيه واحد بس في اليوم.</p>
     <div class="actions"><button class="${P.on ? 'danger' : 'primary'}" data-action="pushtoggle" data-on="${P.on ? '0' : '1'}">${P.on ? 'اقفل الإشعارات' : 'فعّل الإشعارات'}</button></div>
     ${P.on ? `<p class="note">شغالة على ${ar(P.devices || 0)} جهاز.</p>` : ''}`;
 }
