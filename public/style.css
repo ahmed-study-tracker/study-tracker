@@ -347,3 +347,28 @@ html[data-theme="dark"] .swarn { color:#fbbf24; }
 @media (prefers-reduced-motion: reduce) {
   .streakbar .flame, .streakbar .crown, .streakbar.t3 .flame::after, .streakbar.t4 .flame::after, .streakbar.t5 .flame::after, .streakbar.t6 .flame::after, .streakbar.t5 .flame svg { animation:none !important; }
 }
+
+/* wardrobe + character energy */
+.bar.energy { height:12px; border-radius:999px; background:var(--hair); }
+.bar.energy > div { background:linear-gradient(90deg,#22c55e,#eab308); }
+html[data-theme="dark"] .bar.energy { background:#16213d; }
+html[data-theme="dark"] .bar.energy > div { background:linear-gradient(90deg,#22d3ee,#a78bfa); box-shadow:0 0 12px rgba(34,211,238,.7); }
+.pimg.ava44 { display:inline-flex; align-items:center; justify-content:center; width:44px; height:44px; border-radius:12px; overflow:hidden; background:#f4efec; flex:0 0 44px; }
+.pimg.ava44 svg { width:44px; height:auto; }
+html[data-theme="dark"] .pimg.ava44 { background:#101a30; }
+
+/* compact text-cut: info buttons, small cards, tags */
+.infobtn { width:22px; height:22px; border-radius:50%; border:1px solid var(--hair); background:transparent; color:var(--muted,#8b8b93); font-size:12px; font-weight:700; line-height:1; display:inline-flex; align-items:center; justify-content:center; vertical-align:middle; margin-inline-start:6px; cursor:pointer; }
+.grid.tight { grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
+.item.sm { padding:8px 6px; gap:4px; border-radius:12px; }
+.item.sm strong { font-size:12px; font-weight:600; line-height:1.25; text-align:center; }
+.item.sm .small { padding:5px 8px; font-size:11px; border-radius:9px; width:100%; }
+.item.sm .emo { font-size:22px; line-height:1.1; }
+.item.locked { opacity:.72; }
+.tag { font-size:11px; color:var(--muted,#8b8b93); background:rgba(125,125,135,.14); border-radius:999px; padding:2px 7px; display:inline-block; }
+.tag.lock { opacity:.85; }
+.tag.ok { color:#1a7f4b; background:rgba(34,197,94,.16); }
+.mini { display:flex; gap:10px; flex-wrap:wrap; font-size:12px; color:var(--muted,#8b8b93); margin:4px 0 6px; }
+html[data-theme="dark"] .infobtn { border-color:#243352; color:#8aa0c4; }
+html[data-theme="dark"] .tag { background:rgba(120,150,200,.14); color:#9db2d4; }
+@media (max-width:360px) { .grid.tight { grid-template-columns:repeat(2,minmax(0,1fr)); } }
