@@ -1,6 +1,6 @@
 // Study tracker client. Plain JS, no build step. All rules live on the server.
 const $app = document.getElementById('app');
-const S = { cat: null, view: null, t0: 0, route: null, ui: { logView: 'day', slot: 'top', manualOpen: false, mH: '', mM: '', mSubj: '', mDay: '0', edit: null, del: '', ask: false, draft: '', msg: '', people: null, q: '', profile: null, bk: '', bkShow: false, rs: '', rsSure: false, bkMsg: '', authMode: 'login', err: '', pw: {}, groups: null, group: null, join: null, gmsg: '', recovery: null, forgot: false, rcNew: '', taskForm: false, info: '' } };
+const S = { cat: null, view: null, t0: 0, route: null, ui: { logView: 'day', slot: 'top', manualOpen: false, mH: '', mM: '', mSubj: '', mDay: '0', edit: null, del: '', ask: false, draft: '', msg: '', people: null, q: '', profile: null, bk: '', bkShow: false, rs: '', rsSure: false, bkMsg: '', authMode: 'login', err: '', pw: {}, groups: null, group: null, join: null, gmsg: '', recovery: null, forgot: false, rcNew: '', taskForm: false, info: '', quiz: null, qtext: '', qtitle: '', qcount: 8 } };
 
 // ---------- helpers ----------
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -231,13 +231,14 @@ const moneyLines = v => `كسبت ${ar(v.earned)} دولار · صرفت ${ar(v.
 
 // ---------- pages ----------
 const GPT_SVG = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.6l1.9 5.5 5.5 1.9-5.5 1.9L12 17.4l-1.9-5.5L4.6 10l5.5-1.9z"/><path d="M18.6 15.6l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></svg>';
+const QUIZ_SVG = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8.5 8.5h7M8.5 12.5h7M8.5 16.5h4"/></svg>';
 const TASK_SVG = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 6h10M9.5 12h10M9.5 18h10"/><path d="M4 6.2l1.3 1.3L7.8 4.9"/><path d="M4 12.2l1.3 1.3 2.5-2.6"/><path d="M4 18.2l1.3 1.3 2.5-2.6"/></svg>';
 const CHECK_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg>';
 function shell(inner, active) {
   const v = S.view;
   const tabs = v ? [['/', 'المذاكرة'], ['/character', 'الشخصية'], ['/log', 'السجل'], ['/groups', 'الجروبات'], ['/friends', 'الأصدقاء'], ['/account', 'حسابي']] : [['/', 'دخول']];
   if (v && v.user && v.user.admin) tabs.push(['/admin', 'الإدارة']);
-  return `<header class="top"><h1>عداد المذاكرة</h1>${v ? `<span class="chip">معايا <span class="js-balance">${ar(v.balance)}</span> دولار</span>` : ''}</header>${inner}<nav class="tabs" aria-label="التنقل"><div class="in">${tabs.map(([p, l]) => `<a href="${p}" data-link ${active === p ? 'aria-current="page"' : ''}>${p === '/friends' ? `<span class="ni"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><circle cx="17" cy="9" r="2.4"/><path d="M17 14.4c2.3 0 4 1.6 4 4.1"/></svg><i class="badge" id="msgbadge"${S.unread ? '' : ' hidden'}>${ar(S.unread || 0)}</i></span>` : ''}${l}</a>`).join('')}</div></nav>${v ? `<div class="fabs"><a class="fab" href="/tasks" data-link aria-label="قائمة المهام" title="المهام">${TASK_SVG}<b>TODO</b></a><a class="fab" href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer" aria-label="افتح شات جي بي تي في تاب جديد" title="شات جي بي تي">${GPT_SVG}<b>GPT</b></a></div>` : ''}`;
+  return `<header class="top"><h1>عداد المذاكرة</h1>${v ? `<span class="chip">معايا <span class="js-balance">${ar(v.balance)}</span> دولار</span>` : ''}</header>${inner}<nav class="tabs" aria-label="التنقل"><div class="in">${tabs.map(([p, l]) => `<a href="${p}" data-link ${active === p ? 'aria-current="page"' : ''}>${p === '/friends' ? `<span class="ni"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><circle cx="17" cy="9" r="2.4"/><path d="M17 14.4c2.3 0 4 1.6 4 4.1"/></svg><i class="badge" id="msgbadge"${S.unread ? '' : ' hidden'}>${ar(S.unread || 0)}</i></span>` : ''}${l}</a>`).join('')}</div></nav>${v ? `<div class="fabs"><a class="fab" href="/tasks" data-link aria-label="قائمة المهام" title="المهام">${TASK_SVG}<b>TODO</b></a><a class="fab fab-quiz" href="/quiz" data-link aria-label="الكويز" title="الكويز">${QUIZ_SVG}<b>QUIZ</b></a><a class="fab" href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer" aria-label="افتح شات جي بي تي في تاب جديد" title="شات جي بي تي">${GPT_SVG}<b>GPT</b></a></div>` : ''}`;
 }
 function recoveryScreen() {
   return `<div class="auth"><h1>احفظ كود الاسترجاع</h1><section class="card"><p>الكود ده هو الطريقة الوحيدة لو نسيت الباسورد. هيظهرلك مرة واحدة بس. اكتبه أو صوّر الشاشة واحتفظ بيه في مكان آمن.</p>
@@ -379,6 +380,46 @@ function wardrobePage() {
     <div class="preview">${avatar(v.equip, v.look, 130)}<div class="money" role="status"><span>معايا</span><b class="js-balance">${ar(bal)}</b><span>دولار</span></div></div>
     ${energyBar(v)}
     <div class="actions"><a class="btn primary" href="/character" data-link>المحل والأوضة</a></div>${infoNote('money', moneyLines(v))}</section>${groups}`;
+}
+
+// ---------- quiz ----------
+function quizHomePage() {
+  const v = S.view, U = S.ui, Q = U.quiz;
+  if (!v) return `<section class="card"><h2>الكويز</h2><p>سجّل دخول عشان تعمل كويز.</p><a class="btn primary" href="/" data-link>دخول</a></section>`;
+  const list = Q && Q.list;
+  const rows = !list ? '<p class="note">جاري التحميل…</p>' : (list.length ? list.map(q => `<div class="row"><div class="main"><b>${esc(q.title)}</b><span class="note">${ar(q.count)} سؤال${q.best === null ? '' : ` · أحسن نتيجة ${ar(q.best)}/${ar(q.count)}`}</span></div><div class="actions" style="margin:0"><a class="btn small primary" href="/quiz/${q.id}" data-link>ابدأ</a><button class="small ghost" data-action="qdel" data-id="${q.id}">امسح</button></div></div>`).join('') : '<p class="note">لسه مفيش كويزات.</p>');
+  return `<section class="card"><h2>كويز جديد ${infoBtn('quiz')}</h2>
+    ${infoNote('quiz', 'الصق نص صفحة من مذكراتك، والتطبيق يعمل منه أسئلة اختيار من متعدد من نفس كلامك، والإجابة بتتصح صح وغلط.')}
+    <label class="f" for="qt">اسم الكويز (اختياري)</label><input id="qt" type="text" maxlength="80" data-model="qtitle" value="${esc(U.qtitle || '')}">
+    <label class="f" for="qx">نص الصفحة</label><textarea id="qx" rows="6" data-model="qtext" placeholder="الصق نص الصفحة هنا…">${esc(U.qtext || '')}</textarea>
+    <div class="choices">${[5, 8, 12].map(n => `<button data-action="qcount" data-v="${n}" aria-pressed="${(U.qcount || 8) === n}">${ar(n)} أسئلة</button>`).join('')}</div>
+    <div class="actions"><button class="primary" data-action="qcreate" ${Q && Q.busy ? 'disabled' : ''}>${Q && Q.busy ? 'جاري التوليد…' : 'اعمل الكويز'}</button></div>
+  </section>
+  <section class="card"><h2>كويزاتي</h2>${rows}</section>`;
+}
+function quizPlayPage() {
+  const Q = S.ui.quiz;
+  if (!S.view) return `<section class="card"><h2>الكويز</h2><p>سجّل دخول الأول.</p><a class="btn primary" href="/" data-link>دخول</a></section>`;
+  if (!Q || !Q.cur) return '<section class="card"><p class="loading">جاري التحميل…</p></section>';
+  const z = Q.cur;
+  if (Q.res) {
+    const r = Q.res;
+    const pct = Math.round(r.score / Math.max(1, r.total) * 100);
+    return `<section class="card"><h2>${esc(z.title)}</h2>
+      <div class="qscore"><b>${ar(r.score)}</b><span>من ${ar(r.total)}</span><i>${ar(pct)}٪</i></div>
+      <div class="bar big"><div style="width:${pct}%"></div></div>
+      <div class="actions"><button class="primary" data-action="qagain">أعد الكويز</button><a class="btn" href="/quiz" data-link>كويز تاني</a></div>
+      <h2>المراجعة</h2>
+      ${r.graded.map(g => `<div class="qrev${g.ok ? ' ok' : ''}"><b>${g.ok ? SVG_CHECK : '✕'}</b><div class="main"><span class="note">سؤال ${ar(g.n)}</span>${g.ok ? '' : `<span class="fix">الصح: ${esc(g.correct)}</span>`}</div></div>`).join('')}
+    </section>`;
+  }
+  const i = Q.idx, q = z.questions[i];
+  if (!q) return '<section class="card"><p class="loading">جاري التحميل…</p></section>';
+  return `<section class="card"><h2>${esc(z.title)}</h2>
+    <div class="qprog"><span>${ar(i + 1)} / ${ar(z.questions.length)}</span><div class="bar"><div style="width:${Math.round(i / z.questions.length * 100)}%"></div></div></div>
+    <p class="qtext">${esc(q.q)}</p>
+    <div class="qopts">${q.options.map((o, k) => `<button data-action="qpick" data-v="${k}">${esc(o)}</button>`).join('')}</div>
+  </section>`;
 }
 function logPage() { return `<section class="card"><h2>السجل</h2>${logHtml(S.view)}</section>`; }
 const peopleListHtml = P => !P ? '<p class="note">جاري التحميل…</p>' : P.short ? '<p class="note">اكتب حرفين على الأقل من الاسم أو اسم المستخدم.</p>' : (P.results.length ? P.results.map(p => `<div class="prow"><a class="person" href="/u/${encodeURIComponent(p.username)}" data-link>${pic(p, 44)}<div class="main"><b>${esc(p.displayName)}</b>${p.running ? `<span class="note live-line">${dotLive}بيذاكر دلوقتي${p.subject ? ': ' + esc(p.subject) : ''} · ${liveEl(p.since)}</span>` : ''}<span class="note">@${esc(p.username)}</span></div></a>${p.friend && p.friend !== 'self' ? `<div class="pact">${friendBtns(p.username, p.friend)}</div>` : ''}</div>`).join('') : '<p class="note">مفيش حد بالاسم ده.</p>');
@@ -588,6 +629,8 @@ function pageFor(route) {
   if (route.name === 'admin' && v) return [adminPage(), '/admin'];
   if (route.name === 'character') return [characterPage(), '/character'];
   if (route.name === 'wardrobe' && v) return [wardrobePage(), '/character'];
+  if (route.name === 'quiz') return [quizHomePage(), '/quiz'];
+  if (route.name === 'quizplay') return [quizPlayPage(), '/quiz'];
   if (route.name === 'log') return [logPage(), '/log'];
   if (route.name === 'account') return [accountPage(), '/account'];
   return [studyPage(), '/'];
@@ -703,6 +746,8 @@ async function pushToggle(on) {
 function parseRoute(p) {
   if (p === '/character') return { name: 'character' };
   if (p === '/wardrobe') return { name: 'wardrobe' };
+  if (p === '/quiz') return { name: 'quiz' };
+  const qzm = p.match(/^\/quiz\/(\d+)$/); if (qzm) return { name: 'quizplay', id: Number(qzm[1]) };
   if (p === '/log') return { name: 'log' };
   if (p === '/people') return { name: 'friends' };
   if (p === '/account') return { name: 'account' };
@@ -760,6 +805,19 @@ async function go(path, push = true) {
     S.ui.groups = null; render();
     try { S.ui.groups = (await api('GET', '/api/groups')).groups; } catch (e) { toast(e.message, true); }
     if (S.route.name === 'groups') render();
+    return;
+  }
+  if (S.route.name === 'quiz' && S.view) {
+    S.ui.quiz = { ...(S.ui.quiz || {}), list: null }; render();
+    try { const r = await api('GET', '/api/quiz'); S.ui.quiz = { ...(S.ui.quiz || {}), list: r.quizzes }; } catch (e) { toast(e.message, true); }
+    if (S.route.name === 'quiz') render();
+    return;
+  }
+  if (S.route.name === 'quizplay' && S.view) {
+    S.ui.quiz = { ...(S.ui.quiz || {}), cur: null, idx: 0, answers: [], res: null };
+    render();
+    try { const r = await api('GET', `/api/quiz/${S.route.id}`); S.ui.quiz = { ...(S.ui.quiz || {}), cur: r.quiz }; } catch (e) { toast(e.message, true); go('/quiz'); return; }
+    if (S.route.name === 'quizplay') render();
     return;
   }
   if (S.route.name === 'join' && S.view) {
@@ -890,6 +948,37 @@ document.addEventListener('click', async e => {
     case 'logview': U.logView = d.v; return render();
     case 'slot': U.slot = d.v; return render();
     case 'info': U.info = U.info === d.k ? '' : d.k; return render();
+    case 'qcount': U.qcount = Number(d.v) || 8; return render();
+    case 'qcreate': {
+      const text = String(U.qtext || '').trim();
+      if (text.replace(/\s/g, '').length < 60) return toast('الصق نص صفحة الأول (سطرين على الأقل).', true);
+      U.quiz = { ...(U.quiz || {}), busy: true }; render();
+      try {
+        const r = await api('POST', '/api/quiz', { text, title: U.qtitle || '', count: U.qcount || 8 });
+        U.quiz = { ...(U.quiz || {}), busy: false, list: null }; U.qtext = ''; U.qtitle = '';
+        toast(`الكويز جاهز: ${r.count} سؤال`);
+        return go(`/quiz/${r.id}`);
+      } catch (e) { U.quiz = { ...(U.quiz || {}), busy: false }; render(); return toast(e.message, true); }
+    }
+    case 'qpick': {
+      const Q = U.quiz, z = Q && Q.cur;
+      if (!z) return;
+      Q.answers[Q.idx] = Number(d.v);
+      if (Q.idx + 1 < z.questions.length) { Q.idx += 1; return render(); }
+      try {
+        const r = await api('POST', `/api/quiz/${z.id}/submit`, { answers: Q.answers });
+        Q.res = r; Q.list = null; return render();
+      } catch (e) { return toast(e.message, true); }
+    }
+    case 'qagain': {
+      const Q = U.quiz; if (!Q) return;
+      Q.idx = 0; Q.answers = []; Q.res = null; return render();
+    }
+    case 'qdel': {
+      try { await api('POST', `/api/quiz/${Number(d.id)}/delete`); toast('اتمسح.'); } catch (e) { toast(e.message, true); }
+      if (U.quiz) U.quiz.list = null;
+      return go('/quiz');
+    }
     case 'ask': U.ask = true; return render();
     case 'cancelask': U.ask = false; U.draft = ''; return render();
     case 'joincall': {
