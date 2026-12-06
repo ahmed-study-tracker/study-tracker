@@ -36,6 +36,16 @@ const baseClothes = [
     { id: 'shoes_white', name: 'كوتشي أبيض', price: 60, slot: 'feet', color: '#ffffff' },
     { id: 'shoes_black', name: 'كوتشي أسود', price: 70, slot: 'feet', color: '#2b2527' },
     { id: 'steth', name: 'سماعة طبية', price: 120, slot: 'neck' },
+    { id: 'chain', name: 'سلسلة ذهبية', price: 90, slot: 'neck', design: 'chain', color: '#e0b84f' },
+    { id: 'medal', name: 'ميدالية', price: 70, slot: 'neck', design: 'medal', color: '#c9ced1' },
+    { id: 'phones', name: 'هيدفون', price: 140, slot: 'neck', design: 'phones', color: '#2b2527' },
+    { id: 'watch', name: 'ساعة ذهبية', price: 100, slot: 'hand', design: 'watch', color: '#e0b84f' },
+    { id: 'watch_black', name: 'ساعة سودا', price: 90, slot: 'hand', design: 'watch', color: '#2b2527' },
+    { id: 'bracelet', name: 'إسورة', price: 60, slot: 'hand', design: 'watch', color: '#7d93b8' },
+    { id: 'gloves', name: 'جوانتي', price: 80, slot: 'hand', design: 'gloves', color: '#585254' },
+    { id: 'backpack', name: 'شنطة ظهر', price: 110, slot: 'back', design: 'bag', color: '#7d93b8' },
+    { id: 'cape', name: 'عباية', price: 180, slot: 'back', design: 'cape', color: '#2f4a7a' },
+    { id: 'wings', name: 'أجنحة', price: 400, slot: 'back', design: 'wings', color: '#f2f4f6' },
 ];
 export const clothes = baseClothes.map(c => ({ ...c, price: c.price * PRICE_FACTOR }));
 const baseItems = [
@@ -74,6 +84,8 @@ export const slots = [
     { value: 'face', label: 'نضارات' },
     { value: 'feet', label: 'كوتشيات' },
     { value: 'neck', label: 'إكسسوار' },
+    { value: 'hand', label: 'ساعات وإسورات' },
+    { value: 'back', label: 'شنط وأجنحة' },
 ];
 export const lookOptions = {
     skin: [{ value: 'light', label: 'فاتح', hex: '#f6d6bd' }, { value: 'wheat', label: 'قمحي', hex: '#f2c9a5' }, { value: 'tan', label: 'خمري', hex: '#d9a77c' }, { value: 'brown', label: 'أسمر', hex: '#b57a52' }, { value: 'dark', label: 'غامق', hex: '#7a4a2e' }],
