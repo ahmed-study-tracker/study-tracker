@@ -146,11 +146,14 @@ const petBlock = v => {
 const moneyLines = v => `كسبت ${ar(v.earned)} دولار · صرفت ${ar(v.spent.total)} دولار (أثاث ولبس ${ar(v.spent.shop)}، أكل ${ar(v.spent.food)}${v.spent.death > 0 ? `، راحوا بسبب موت الشخصية ${ar(v.spent.death)}` : ''}).`;
 
 // ---------- pages ----------
+const GPT_SVG = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.6l1.9 5.5 5.5 1.9-5.5 1.9L12 17.4l-1.9-5.5L4.6 10l5.5-1.9z"/><path d="M18.6 15.6l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></svg>';
+const TASK_SVG = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 6h10M9.5 12h10M9.5 18h10"/><path d="M4 6.2l1.3 1.3L7.8 4.9"/><path d="M4 12.2l1.3 1.3 2.5-2.6"/><path d="M4 18.2l1.3 1.3 2.5-2.6"/></svg>';
+const CHECK_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg>';
 function shell(inner, active) {
   const v = S.view;
   const tabs = v ? [['/', 'المذاكرة'], ['/character', 'الشخصية'], ['/log', 'السجل'], ['/groups', 'الجروبات'], ['/friends', 'الأصدقاء'], ['/account', 'حسابي']] : [['/', 'دخول']];
   if (v && v.user && v.user.admin) tabs.push(['/admin', 'الإدارة']);
-  return `<header class="top"><h1>عداد المذاكرة</h1>${v ? `<span class="chip">معايا <span class="js-balance">${ar(v.balance)}</span> دولار</span>` : ''}</header>${inner}<nav class="tabs" aria-label="التنقل"><div class="in">${tabs.map(([p, l]) => `<a href="${p}" data-link ${active === p ? 'aria-current="page"' : ''}>${p === '/friends' ? `<span class="ni"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><circle cx="17" cy="9" r="2.4"/><path d="M17 14.4c2.3 0 4 1.6 4 4.1"/></svg><i class="badge" id="msgbadge"${S.unread ? '' : ' hidden'}>${ar(S.unread || 0)}</i></span>` : ''}${l}</a>`).join('')}</div></nav>${v ? `<a class="fab" href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer" aria-label="افتح شات جي بي تي في تاب جديد" title="شات جي بي تي"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.6l1.9 5.5 5.5 1.9-5.5 1.9L12 17.4l-1.9-5.5L4.6 10l5.5-1.9z"/><path d="M18.6 15.6l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></svg><b>GPT</b></a>` : ''}`;
+  return `<header class="top"><h1>عداد المذاكرة</h1>${v ? `<span class="chip">معايا <span class="js-balance">${ar(v.balance)}</span> دولار</span>` : ''}</header>${inner}<nav class="tabs" aria-label="التنقل"><div class="in">${tabs.map(([p, l]) => `<a href="${p}" data-link ${active === p ? 'aria-current="page"' : ''}>${p === '/friends' ? `<span class="ni"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><circle cx="17" cy="9" r="2.4"/><path d="M17 14.4c2.3 0 4 1.6 4 4.1"/></svg><i class="badge" id="msgbadge"${S.unread ? '' : ' hidden'}>${ar(S.unread || 0)}</i></span>` : ''}${l}</a>`).join('')}</div></nav>${v ? `<div class="fabs"><a class="fab" href="/tasks" data-link aria-label="قائمة المهام" title="المهام">${TASK_SVG}<b>TODO</b></a><a class="fab" href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer" aria-label="افتح شات جي بي تي في تاب جديد" title="شات جي بي تي">${GPT_SVG}<b>GPT</b></a></div>` : ''}`;
 }
 function recoveryScreen() {
   return `<div class="auth"><h1>احفظ كود الاسترجاع</h1><section class="card"><p>الكود ده هو الطريقة الوحيدة لو نسيت الباسورد. هيظهرلك مرة واحدة بس. اكتبه أو صوّر الشاشة واحتفظ بيه في مكان آمن.</p>
@@ -394,6 +397,31 @@ function drawChat(stick) {
 }
 setInterval(pollGroup, 4000);
 
+function dueText(ms) {
+  return new Date(ms).toLocaleString('ar-EG', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', hour12: true, timeZone: S.view?.tz });
+}
+function hhmmNow(ms) {
+  return new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: S.view?.tz });
+}
+function tasksPage() {
+  const v = S.view, list = v.tasks || [];
+  const now = nowServer();
+  const open = list.filter(t => !t.done), done = list.filter(t => t.done);
+  const row = t => {
+    const late = !t.done && t.dueAt < now;
+    return `<div class="task${t.done ? ' done' : ''}${late ? ' late' : ''}"><button class="tcheck" data-action="taskdone" data-id="${t.id}" data-done="${t.done ? 0 : 1}" aria-pressed="${t.done ? 'true' : 'false'}" aria-label="${t.done ? 'شيل علامة الإنجاز' : 'علّم إنها خلصت'}">${CHECK_SVG}</button><div class="tmain"><b>${esc(t.title)}</b><span class="note">${esc(dueText(t.dueAt))}${late ? ' · فات معاده' : ''}${t.done ? ' · خلصتها' : ''}</span></div><button class="ghost small" data-action="taskdel" data-id="${t.id}">امسح</button></div>`;
+  };
+  return `<section class="card"><h2>مهمة جديدة</h2>
+    <form data-form="mktask">
+      <label class="f" for="tt">المهمة</label><input id="tt" type="text" name="title" maxlength="120" placeholder="مثلاً: مراجعة فارما فصل ٣" required autocomplete="off">
+      <div class="taskwhen"><div><label class="f" for="td">التاريخ</label><input id="td" type="date" name="date" value="${esc(v.today)}" required></div><div><label class="f" for="tm">الوقت</label><input id="tm" type="time" name="time" value="${hhmmNow(now + 3600000)}" required></div></div>
+      <div class="actions"><button class="primary" type="submit">ضيف المهمة</button></div>
+      <p class="note">دوس على الدايرة جنب أي مهمة لما تخلصها. هيوصلك إشعار على الموبايل في وقت المهمة، ولو خلصتها أو مسحتها قبل المعاد الإشعار مبيجيش.</p>
+    </form></section>
+    <section class="card"><h2>المهام (${ar(open.length)})</h2>${open.length ? open.map(row).join('') : '<p class="note">مفيش مهام مفتوحة. ضيف واحدة من فوق.</p>'}</section>
+    ${done.length ? `<section class="card"><h2>خلصتها (${ar(done.length)})</h2>${done.map(row).join('')}</section>` : ''}`;
+}
+
 // ---------- rendering and live updates ----------
 function pageFor(route) {
   const v = S.view;
@@ -405,6 +433,7 @@ function pageFor(route) {
   if (route.name === 'group' && v) return [groupPage(), '/groups'];
   if (route.name === 'groupchat' && v) return [groupChatPage(), '/groups'];
   if (!v) return [null, '/'];
+  if (route.name === 'tasks' && v) return [tasksPage(), null];
   if (route.name === 'friends') return [friendsPage(), '/friends'];
   if (route.name === 'dm') return [dmPage(), '/friends'];
   if (route.name === 'admin' && v) return [adminPage(), '/admin'];
@@ -526,6 +555,7 @@ function parseRoute(p) {
   if (p === '/log') return { name: 'log' };
   if (p === '/people') return { name: 'friends' };
   if (p === '/account') return { name: 'account' };
+  if (p === '/tasks') return { name: 'tasks' };
   if (p === '/groups') return { name: 'groups' };
   if (p === '/friends') return { name: 'friends' };
   if (p === '/admin') return { name: 'admin' };
@@ -630,6 +660,13 @@ document.addEventListener('submit', async e => {
       if (S.ui.recovery) return render();
       go(S.route.name === 'join' ? location.pathname : '/');
     } catch (err) { S.ui.err = err.message; render(); }
+  } else if (f === 'mktask') {
+    const title = String(fd.title || '').trim();
+    const when = new Date(`${fd.date}T${fd.time}:00`);
+    if (!title) return toast('اكتب اسم المهمة.', true);
+    if (isNaN(when.getTime())) return toast('اختار التاريخ والوقت.', true);
+    const r = await act('/api/tasks', { title, dueAt: when.getTime() });
+    if (r) e.target.elements.title.value = '';
   } else if (f === 'name') { act('/api/account', { displayName: fd.displayName }); }
   else if (f === 'pw') {
     try { await api('POST', '/api/account/password', fd); toast('اتغير الباسورد.'); e.target.reset(); } catch (err) { toast(err.message, true); }
@@ -755,6 +792,8 @@ document.addEventListener('click', async e => {
     case 'noforgot': U.forgot = false; U.err = ''; return render();
     case 'copyrc': try { await navigator.clipboard.writeText(U.recovery); toast('اتنسخ الكود.'); } catch { toast(U.recovery); } return;
     case 'rcdone': U.recovery = null; go(S.route.name === 'join' ? location.pathname : '/'); return;
+    case 'taskdone': return void act('/api/tasks/done', { id: Number(d.id), done: d.done === '1' });
+    case 'taskdel': return void act('/api/tasks/delete', { id: Number(d.id) });
     case 'logout': await api('POST', '/api/logout', {}); S.view = null; Object.assign(S.ui, { ask: false, manualOpen: false }); return go('/');
   }
 });
