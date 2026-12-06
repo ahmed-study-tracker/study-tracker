@@ -56,23 +56,29 @@ export function split(from, to, tz) {
 // A day counts for the streak when its total study time reaches the daily target.
 // The streak is the run of consecutive counted days ending today (or ending
 // yesterday while today is still open). One missed day breaks it: it restarts at 1.
-export function streakStats(dayMs, today, targetMs) {
+// seedDay: an explicit, per-user start day that counts as the first streak day
+// even when that day missed the target. The chain never reaches back before it.
+export function streakStats(dayMs, today, targetMs, seedDay) {
   const msOf = v => (typeof v === 'number' ? v : (v && Number(v.ms)) || 0);
   const reached = new Set();
   if (targetMs > 0) for (const [d, v] of dayMs) if (msOf(v) >= targetMs) reached.add(d);
+  const seed = seedDay ? String(seedDay) : '';
+  if (seed) reached.add(seed);
+  const inRange = d => !seed || d >= seed;
   const todayReached = reached.has(today);
   let current = 0, d = todayReached ? today : keyAdd(today, -1);
-  while (reached.has(d)) { current++; d = keyAdd(d, -1); }
+  while (reached.has(d) && inRange(d)) { current++; d = keyAdd(d, -1); }
   let best = 0;
   for (const start of reached) {
-    if (reached.has(keyAdd(start, -1))) continue;
+    if (!inRange(start)) continue;
+    if (reached.has(keyAdd(start, -1)) && inRange(keyAdd(start, -1))) continue;
     let n = 0, x = start;
-    while (reached.has(x)) { n++; x = keyAdd(x, 1); }
+    while (reached.has(x) && inRange(x)) { n++; x = keyAdd(x, 1); }
     if (n > best) best = n;
   }
   return { current, best, todayReached, atRisk: !todayReached && current > 0 };
 }
 // The badge upgrades every 10 days and stops changing after the last tier.
-export const STREAK_TIERS = 5;
+export const STREAK_TIERS = 6;
 export const streakTier = current => Math.max(0, Math.min(STREAK_TIERS, Math.floor(current / 10)));
 export const hourIn = (ms, tz) => +parts(ms, tz).hour;
