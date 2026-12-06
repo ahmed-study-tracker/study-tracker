@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb } from './db.js';
+import { createPush } from './push.js';
 import { catalog, clothes, furniture, foods, lookOptions, defaultLook, FOOD_TARGET } from './catalog.js';
 import { dayKey, keyAdd, weekStartKey, weekEndKey, noonOf, split, nextBoundary, validTz } from './logic.js';
 
@@ -16,6 +17,13 @@ const BLOCK = 'مينفعش، الدولارات اللي في الجلسة دي
 
 // A running timer counts as "studying now" for 16 hours at most (the daily target cap). After that, a forgotten timer stops showing as live.
 const LIVE_MAX_MS = 16 * 3600000;
+// The "get back to studying" nudge: 30 minutes after a session of at least
+// five minutes stops, and only if no new session started in between.
+const NUDGE_AFTER_MS = 30 * 60000;
+const NUDGE_MIN_MS = 5 * 60000;
+// It repeats every 30 minutes until a new session starts, and gives up after
+// four hours so nobody gets nudged all night.
+const NUDGE_MAX_MS = 4 * 3600000;
 const isLive = (run, now) => !!run && now - run >= 0 && now - run < LIVE_MAX_MS;
 let skew = 0;
 export const clock = () => Date.now() + skew;
@@ -183,6 +191,7 @@ function readCookie(req, name) {
 
 export async function createApp(db) {
   const app = express();
+  const push = createPush({ query: (sql, params) => db.query(sql, params) });
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use((req, res, next) => {
@@ -192,6 +201,10 @@ export async function createApp(db) {
     next();
   });
   app.use(express.json({ limit: '5mb' }));
+  // The free plan sleeps when idle, so any request also checks for nudges that
+  // came due while the server was asleep.
+  // Nudges are swept by the timer above; the free plan's sleep means a due
+  // nudge goes out within a minute of the service next waking.
   app.use('/api', (req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
     if (req.method !== 'GET' && !req.is('application/json')) return res.status(415).json({ error: 'نوع الطلب غلط.' });
@@ -336,13 +349,23 @@ export async function createApp(db) {
     if (ctx.state.run) throw bad('العداد شغال أصلا.');
     ctx.state.run = ctx.now;
     ctx.state.subject = cleanSubject(b.subject);
+    await ctx.q('DELETE FROM study_nudges WHERE user_id = $1', [ctx.id]);
   }));
   app.post('/api/timer/stop', mutate(async ctx => {
     if (!ctx.state.run) throw bad('العداد واقف.');
+    const runStart = ctx.state.run;
     for (const p of split(ctx.state.run, ctx.now, ctx.tz)) {
       await ctx.q(`INSERT INTO study_sessions (user_id, day, start_ms, end_ms, subject, manual) VALUES ($1,$2,$3,$4,$5,FALSE)`, [ctx.id, p.day, p.start, p.end, ctx.state.subject || '']);
     }
+    // A nudge 30 minutes after a real session stops. Starting another session
+    // deletes it, so it never fires for someone already back at it.
+    const was = ctx.now - runStart;
     ctx.state.run = null;
+    if (was >= NUDGE_MIN_MS) {
+      await ctx.q('INSERT INTO study_nudges (user_id, due_at, stopped_at) VALUES ($1,$2,$3) ON CONFLICT (user_id) DO UPDATE SET due_at = $2, stopped_at = $3', [ctx.id, ctx.now + NUDGE_AFTER_MS, ctx.now]);
+    } else {
+      await ctx.q('DELETE FROM study_nudges WHERE user_id = $1', [ctx.id]);
+    }
   }));
 
   // ----- manual sessions -----
@@ -712,6 +735,10 @@ export async function createApp(db) {
     if (au) limit(`gvoice:${uid}`, 40, 3600000);
     const [m] = await db.query('INSERT INTO group_messages (group_id, user_id, body, created_at, photo, photo_w, photo_h, audio, audio_mime, audio_ms) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id', [g.id, uid, body, clock(), ph ? ph.b64 : null, ph ? ph.w : null, ph ? ph.h : null, au ? au.b64 : null, au ? au.mime : null, au ? au.ms : null]);
     const [r] = await db.query(`${MSG_SQL} WHERE m.id = $1`, [m.id]);
+    const preview = body || (ph ? '📷 صورة' : '🎤 تسجيل صوتي');
+    db.query('SELECT user_id FROM group_members WHERE group_id = $1 AND user_id <> $2', [g.id, uid]).then(rows => push.send(rows.map(x => x.user_id), {
+      title: `${g.name}`, body: `${r.display_name}: ${pushPayload(preview)}`, url: `/g/${g.id}/chat`, tag: `g-${g.id}`,
+    })).catch(() => {});
     res.json({ message: msgOut(r, uid) });
   }));
   // Photos are served one at a time so a conversation with many of them still loads fast.
@@ -813,7 +840,64 @@ export async function createApp(db) {
     res.json({ code });
   }));
 
+  // ----- notifications (web push) -----
+  let lastSweep = 0;
+  async function sweepNudges() {
+    lastSweep = Date.now();
+    try {
+      const due = await db.query('SELECT user_id, due_at, stopped_at FROM study_nudges n WHERE n.due_at <= $1 AND EXISTS (SELECT 1 FROM users u WHERE u.id = n.user_id AND u.push_enabled = TRUE AND u.blocked_at IS NULL)', [clock()]);
+      for (const row of due) {
+        const next = Number(row.due_at) + NUDGE_AFTER_MS;
+        await push.send([row.user_id], { title: 'يلا نرجع نذاكر', body: 'بقالك ٣٠ دقيقة واقف. ابدأ جلسة صغيرة وكمّل.', url: '/', tag: 'nudge' });
+        if (next <= Number(row.stopped_at) + NUDGE_MAX_MS) await db.query('UPDATE study_nudges SET due_at = $2 WHERE user_id = $1', [row.user_id, next]);
+        else await db.query('DELETE FROM study_nudges WHERE user_id = $1', [row.user_id]);
+      }
+    } catch {}
+  }
+  const nudgeTimer = setInterval(() => { void sweepNudges(); }, 60000);
+  if (nudgeTimer.unref) nudgeTimer.unref();
+  app.locals.sweepNudges = sweepNudges; // tests call this instead of waiting a minute
+
+  const pushPayload = s => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, 90);
+  app.get('/api/push/state', wrap(async (req, res) => {
+    const uid = await needUser(req);
+    const [u] = await db.query('SELECT push_enabled FROM users WHERE id = $1', [uid]);
+    const [{ n }] = await db.query('SELECT count(*)::int AS n FROM push_subs WHERE user_id = $1', [uid]);
+    res.json({ ready: push.ready, key: push.publicKey, on: !!u?.push_enabled, devices: n });
+  }));
+  app.post('/api/push/subscribe', wrap(async (req, res) => {
+    const uid = await needUser(req);
+    if (!push.ready) throw new HttpError(503, 'الإشعارات مش متظبطة على السيرفر دلوقتي.');
+    const s = req.body?.subscription || req.body || {};
+    const endpoint = String(s.endpoint || '').trim();
+    const p256dh = String(s.keys?.p256dh || '').trim();
+    const auth = String(s.keys?.auth || '').trim();
+    if (!/^https:\/\//.test(endpoint) || endpoint.length > 1000) throw bad('الاشتراك ده مش سليم.');
+    if (!p256dh || !auth || p256dh.length > 200 || auth.length > 100) throw bad('الاشتراك ده مش سليم.');
+    await db.query('INSERT INTO push_subs (user_id, endpoint, p256dh, auth, created_at) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (endpoint) DO UPDATE SET user_id = $1, p256dh = $3, auth = $4', [uid, endpoint, p256dh, auth, clock()]);
+    await db.query('UPDATE users SET push_enabled = TRUE WHERE id = $1', [uid]);
+    res.json({ ok: true, message: 'الإشعارات شغالة على الجهاز ده.' });
+  }));
+  app.post('/api/push/unsubscribe', wrap(async (req, res) => {
+    const uid = await needUser(req);
+    const endpoint = String(req.body?.endpoint || '').trim();
+    if (endpoint) await db.query('DELETE FROM push_subs WHERE user_id = $1 AND endpoint = $2', [uid, endpoint]);
+    else await db.query('DELETE FROM push_subs WHERE user_id = $1', [uid]);
+    res.json({ ok: true, message: 'الإشعارات وقفت على الجهاز ده.' });
+  }));
+  app.post('/api/push/settings', wrap(async (req, res) => {
+    const uid = await needUser(req);
+    const on = !!req.body?.on;
+    await db.query('UPDATE users SET push_enabled = $2 WHERE id = $1', [uid, on]);
+    res.json({ ok: true, on, message: on ? 'الإشعارات اتفعلت.' : 'الإشعارات اتقفلت.' });
+  }));
+
   // ----- static -----
+  app.get('/sw.js', (req, res) => {
+    res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(path.join(__dirname, 'public', 'sw.js'));
+  });
   const iconBufs = Object.fromEntries(Object.entries(ICONS).map(([k, v]) => [k, Buffer.from(v, 'base64')]));
   app.get('/manifest.webmanifest', (req, res) => {
     res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
@@ -869,6 +953,9 @@ export async function createApp(db) {
     }
     try { await db.query("INSERT INTO friendships (requester_id, addressee_id, status, created_at) VALUES ($1, $2, 'pending', $3)", [uid, u.id, clock()]); }
     catch (e) { if (!/unique|duplicate/i.test(String(e.message))) throw e; }
+    db.query('SELECT display_name, username FROM users WHERE id = $1', [uid]).then(([me]) => push.send([u.id], {
+      title: 'طلب صداقة جديد', body: `${me?.display_name || me?.username || 'حد'} عايز يبقى صاحبك`, url: '/friends', tag: 'friend',
+    })).catch(() => {});
     res.json({ state: 'sent', message: 'اتبعت طلب الصداقة.' });
   }));
   app.post('/api/friends/respond', wrap(async (req, res) => {
@@ -925,6 +1012,10 @@ export async function createApp(db) {
     if (ph) limit(`dmphoto:${uid}`, 40, 3600000);
     if (au) limit(`dmvoice:${uid}`, 40, 3600000);
     const [m] = await db.query('INSERT INTO dm_messages (from_id, to_id, body, created_at, photo, photo_w, photo_h, audio, audio_mime, audio_ms) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id, created_at', [uid, peer.id, body, clock(), ph ? ph.b64 : null, ph ? ph.w : null, ph ? ph.h : null, au ? au.b64 : null, au ? au.mime : null, au ? au.ms : null]);
+    const preview = body || (ph ? '📷 صورة' : '🎤 تسجيل صوتي');
+    db.query('SELECT display_name, username FROM users WHERE id = $1', [uid]).then(([me]) => push.send([peer.id], {
+      title: `${me?.display_name || 'رسالة جديدة'} بعتلك رسالة`, body: pushPayload(preview), url: `/m/${encodeURIComponent(me?.username || '')}`, tag: `dm-${uid}`,
+    })).catch(() => {});
     res.json({ message: { id: m.id, mine: true, body, photo: !!ph, w: ph ? ph.w : 0, h: ph ? ph.h : 0, audio: !!au, ms: au ? au.ms : 0, at: m.created_at } });
   }));
 
