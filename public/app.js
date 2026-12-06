@@ -1,6 +1,6 @@
 // Study tracker client. Plain JS, no build step. All rules live on the server.
 const $app = document.getElementById('app');
-const S = { cat: null, view: null, t0: 0, route: null, ui: { logView: 'day', slot: 'top', manualOpen: false, mH: '', mM: '', mSubj: '', mDay: '0', edit: null, del: '', ask: false, draft: '', msg: '', people: null, q: '', profile: null, bk: '', bkShow: false, rs: '', rsSure: false, bkMsg: '', authMode: 'login', err: '', pw: {}, groups: null, group: null, join: null, gmsg: '', recovery: null, forgot: false, rcNew: '' } };
+const S = { cat: null, view: null, t0: 0, route: null, ui: { logView: 'day', slot: 'top', manualOpen: false, mH: '', mM: '', mSubj: '', mDay: '0', edit: null, del: '', ask: false, draft: '', msg: '', people: null, q: '', profile: null, bk: '', bkShow: false, rs: '', rsSure: false, bkMsg: '', authMode: 'login', err: '', pw: {}, groups: null, group: null, join: null, gmsg: '', recovery: null, forgot: false, rcNew: '', taskForm: false } };
 
 // ---------- helpers ----------
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -404,21 +404,20 @@ function hhmmNow(ms) {
   return new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: S.view?.tz });
 }
 function tasksPage() {
-  const v = S.view, list = v.tasks || [];
+  const v = S.view, U = S.ui, list = v.tasks || [];
   const now = nowServer();
   const open = list.filter(t => !t.done), done = list.filter(t => t.done);
   const row = t => {
     const late = !t.done && t.dueAt < now;
     return `<div class="task${t.done ? ' done' : ''}${late ? ' late' : ''}"><button class="tcheck" data-action="taskdone" data-id="${t.id}" data-done="${t.done ? 0 : 1}" aria-pressed="${t.done ? 'true' : 'false'}" aria-label="${t.done ? 'شيل علامة الإنجاز' : 'علّم إنها خلصت'}">${CHECK_SVG}</button><div class="tmain"><b>${esc(t.title)}</b><span class="note">${esc(dueText(t.dueAt))}${late ? ' · فات معاده' : ''}${t.done ? ' · خلصتها' : ''}</span></div><button class="ghost small" data-action="taskdel" data-id="${t.id}">امسح</button></div>`;
   };
-  return `<section class="card"><h2>مهمة جديدة</h2>
-    <form data-form="mktask">
+  const form = !U.taskForm ? '' : `<section class="card tnew"><form data-form="mktask">
       <label class="f" for="tt">المهمة</label><input id="tt" type="text" name="title" maxlength="120" placeholder="مثلاً: مراجعة فارما فصل ٣" required autocomplete="off">
       <div class="taskwhen"><div><label class="f" for="td">التاريخ</label><input id="td" type="date" name="date" value="${esc(v.today)}" required></div><div><label class="f" for="tm">الوقت</label><input id="tm" type="time" name="time" value="${hhmmNow(now + 3600000)}" required></div></div>
-      <div class="actions"><button class="primary" type="submit">ضيف المهمة</button></div>
-      <p class="note">دوس على الدايرة جنب أي مهمة لما تخلصها. هيوصلك إشعار على الموبايل في وقت المهمة، ولو خلصتها أو مسحتها قبل المعاد الإشعار مبيجيش.</p>
-    </form></section>
-    <section class="card"><h2>المهام (${ar(open.length)})</h2>${open.length ? open.map(row).join('') : '<p class="note">مفيش مهام مفتوحة. ضيف واحدة من فوق.</p>'}</section>
+      <div class="actions"><button class="primary" type="submit">ضيف المهمة</button><button class="ghost" type="button" data-action="taskclose">إلغاء</button></div>
+      <p class="note">هيوصلك إشعار في وقت المهمة، ولو خلصتها أو مسحتها قبل المعاد الإشعار مبيجيش.</p>
+    </form></section>`;
+  return `${form}<section class="card"><div class="thead"><h2>المهام (${ar(open.length)})</h2>${U.taskForm ? '' : '<button class="primary small" data-action="tasknew">+ مهمة</button>'}</div>${open.length ? open.map(row).join('') : '<p class="note">مفيش مهام مفتوحة. دوس «+ مهمة» وضيف واحدة.</p>'}</section>
     ${done.length ? `<section class="card"><h2>خلصتها (${ar(done.length)})</h2>${done.map(row).join('')}</section>` : ''}`;
 }
 
@@ -666,7 +665,7 @@ document.addEventListener('submit', async e => {
     if (!title) return toast('اكتب اسم المهمة.', true);
     if (isNaN(when.getTime())) return toast('اختار التاريخ والوقت.', true);
     const r = await act('/api/tasks', { title, dueAt: when.getTime() });
-    if (r) e.target.elements.title.value = '';
+    if (r) { S.ui.taskForm = false; render(); }
   } else if (f === 'name') { act('/api/account', { displayName: fd.displayName }); }
   else if (f === 'pw') {
     try { await api('POST', '/api/account/password', fd); toast('اتغير الباسورد.'); e.target.reset(); } catch (err) { toast(err.message, true); }
@@ -792,6 +791,8 @@ document.addEventListener('click', async e => {
     case 'noforgot': U.forgot = false; U.err = ''; return render();
     case 'copyrc': try { await navigator.clipboard.writeText(U.recovery); toast('اتنسخ الكود.'); } catch { toast(U.recovery); } return;
     case 'rcdone': U.recovery = null; go(S.route.name === 'join' ? location.pathname : '/'); return;
+    case 'tasknew': U.taskForm = true; render(); window.scrollTo(0, 0); return;
+    case 'taskclose': U.taskForm = false; render(); return;
     case 'taskdone': return void act('/api/tasks/done', { id: Number(d.id), done: d.done === '1' });
     case 'taskdel': return void act('/api/tasks/delete', { id: Number(d.id) });
     case 'logout': await api('POST', '/api/logout', {}); S.view = null; Object.assign(S.ui, { ask: false, manualOpen: false }); return go('/');
