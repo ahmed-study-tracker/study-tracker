@@ -417,7 +417,8 @@ function tasksPage() {
       <div class="actions"><button class="primary" type="submit">ضيف المهمة</button><button class="ghost" type="button" data-action="taskclose">إلغاء</button></div>
       <p class="note">هيوصلك إشعار في وقت المهمة، ولو خلصتها أو مسحتها قبل المعاد الإشعار مبيجيش.</p>
     </form></section>`;
-  return `${form}<section class="card"><div class="thead"><h2>المهام (${ar(open.length)})</h2>${U.taskForm ? '' : '<button class="primary small" data-action="tasknew">+ مهمة</button>'}</div>${open.length ? open.map(row).join('') : '<p class="note">مفيش مهام مفتوحة. دوس «+ مهمة» وضيف واحدة.</p>'}</section>
+  const head = `<div class="chead tchead"><a class="iconbtn" href="/" data-link aria-label="رجوع للصفحة الرئيسية">→</a><div class="gname"><h2>المهام</h2><p class="note">اكتب مهامك، وحدد لكل واحدة معاد، وهيوصلك إشعار في وقتها.</p></div></div>`;
+  return `${head}${form}<section class="card"><div class="thead"><h2>المهام (${ar(open.length)})</h2>${U.taskForm ? '' : '<button class="primary small" data-action="tasknew">+ مهمة</button>'}</div>${open.length ? open.map(row).join('') : '<p class="note">مفيش مهام مفتوحة. دوس «+ مهمة» وضيف واحدة.</p>'}</section>
     ${done.length ? `<section class="card"><h2>خلصتها (${ar(done.length)})</h2>${done.map(row).join('')}</section>` : ''}`;
 }
 
