@@ -789,9 +789,13 @@ test('streak tiers: one step every 10 days, capped at the last tier', async () =
   assert.equal(streakTier(19), 1);
   assert.equal(streakTier(29), 2);
   assert.equal(streakTier(30), 3);
-  assert.equal(streakTier(49), 4);
-  assert.equal(streakTier(50), STREAK_TIERS);
+  assert.equal(streakTier(39), 3);
+  assert.equal(streakTier(40), 4);
+  assert.equal(streakTier(50), 5);
+  assert.equal(streakTier(59), 5);
+  assert.equal(streakTier(60), STREAK_TIERS);
   assert.equal(streakTier(999), STREAK_TIERS);
+  assert.equal(STREAK_TIERS, 6);
   const dayMs = new Map([['2026-01-01', 5 * 3600000], ['2026-01-02', 4 * 3600000], ['2026-01-04', 4 * 3600000]]);
   const st = streakStats(dayMs, '2026-01-04', 4 * 3600000);
   assert.equal(st.current, 1);
@@ -835,4 +839,63 @@ test('streak reminder: one evening push, never twice a day, and none when it is 
   await app.locals.sweepStreak();
   assert.equal(streakPushes().length, 1, 'a reached target needs no reminder');
   setSkew(0);
+});
+
+test('streak seed: an explicit start day counts as day 1 without touching sessions or the target', async () => {
+  setSkew(0);
+  const c = await reg('seed1');
+  await c.post('/api/manual', { hours: 1, minutes: 0, dayOffset: 1 }); // 60 min against a 4h target
+  await c.post('/api/manual', { hours: 4, minutes: 0, dayOffset: 0 });
+  let v = (await c.get('/api/me')).json.view;
+  assert.equal(v.streak.current, 1, 'the short day does not count without a seed');
+  const yesterday = v.today;
+  const { keyAdd } = await import('../logic.js');
+  const seed = keyAdd(yesterday, -1);
+  await db.query('UPDATE users SET streak_seed_day = $2 WHERE username = $1', ['seed1', seed]);
+  v = (await c.get('/api/me')).json.view;
+  assert.equal(v.streak.current, 2, 'the seeded day starts the streak');
+  assert.equal(v.streak.best, 2);
+  // the chain never reaches back past the seeded day
+  await c.post('/api/manual', { hours: 4, minutes: 0, dayOffset: 2 });
+  v = (await c.get('/api/me')).json.view;
+  assert.equal(v.streak.best, 2, 'days before the seed are ignored');
+  // and the normal rule still applies the next day
+  setSkew(24 * 3600000);
+  v = (await c.get('/api/me')).json.view;
+  assert.equal(v.streak.current, 2);
+  assert.equal(v.streak.atRisk, true);
+  setSkew(0);
+});
+
+test('quiz: text engine, photo route (stubbed Gemini), fallbacks', async () => {
+  const { cleanQuestions, parseDataUrl, readNotesImage } = await import('../vision.js');
+  const a = await reg('quizzer');
+  assert.equal((await new Client().get('/api/quiz')).status, 401);
+  const text = 'الخلية هي وحدة البناء الأساسية للكائن الحي. النواة تحتوي على المادة الوراثية للخلية. الميتوكوندريا تنتج الطاقة اللازمة للعمليات الحيوية. الريبوسومات مسؤولة عن تصنيع البروتينات داخل السيتوبلازم. الغشاء البلازمي ينظم دخول المواد وخروجها من الخلية.';
+  let r = await a.post('/api/quiz', { text, count: 5 });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.ok(r.json.count >= 2);
+  const got = await a.get('/api/quiz/' + r.json.id);
+  assert.equal(got.json.quiz.questions[0].answer, undefined);
+  // photo route: no key -> 503, bad image -> 400, stub -> saved quiz
+  const jpg = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
+  delete app.locals.readImage;
+  const saved = process.env.GEMINI_API_KEY; delete process.env.GEMINI_API_KEY;
+  assert.equal((await a.post('/api/quiz/photo', { photo: jpg })).status, 503);
+  app.locals.readImage = async p => { if (!parseDataUrl(p)) { const e = new Error('x'); e.code = 'BAD_IMAGE'; throw e; } return { title: 'خلية', text, questions: cleanQuestions([{ q: 'ما وحدة البناء؟', options: ['الخلية', 'النواة', 'الغشاء', 'الريبوسوم'], answer: 0 }, { q: 'أين الطاقة؟', options: ['الميتوكوندريا', 'النواة', 'الغشاء', 'الريبوسوم'], answer: 0 }]) }; };
+  assert.equal((await a.post('/api/quiz/photo', { photo: 'nope' })).status, 400);
+  r = await a.post('/api/quiz/photo', { photo: jpg });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.equal(r.json.count, 2);
+  const s = await a.post(`/api/quiz/${r.json.id}/submit`, { answers: [0, 1] });
+  assert.equal(s.json.score, 1);
+  assert.equal((await new Client().post('/api/quiz/photo', { photo: jpg })).status, 401);
+  delete app.locals.readImage;
+  // vision module with a fake fetch
+  const fake = body => async () => ({ ok: true, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(body) }] } }] }) });
+  const v = await readNotesImage(jpg, { key: 'k', count: 4, fetchFn: fake({ title: 't', text, questions: [{ q: 'س', options: ['1', '2', '3', '4'], answer: 2 }] }) });
+  assert.ok(v.questions.length >= 2, 'falls back to local engine when Gemini questions are unusable');
+  await assert.rejects(readNotesImage(jpg, { key: 'k', fetchFn: async () => ({ ok: false, status: 429 }) }), e => e.code === 'BUSY');
+  assert.deepEqual(cleanQuestions([{ q: 'x', options: ['a', 'a', 'b', 'c'], answer: 0 }, { q: 'x', options: ['a', 'b', 'c', 'd'], answer: 9 }]), []);
+  if (saved) process.env.GEMINI_API_KEY = saved;
 });
