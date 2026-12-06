@@ -242,7 +242,8 @@ export async function createApp(db) {
     if (!isAdminRow(u)) throw new HttpError(403, 'الصفحة دي للإدارة بس.');
     return uid;
   }
-  // Every admin action is owner-only, checked on the server for each request.
+  // Role changes and force-logout are owner-only. Listing, blocking and unblocking
+  // ordinary users is open to appointed admins, but never against the owner.
   async function needOwner(req) {
     const uid = await needUser(req);
     const [u] = await db.query('SELECT username FROM users WHERE id = $1', [uid]);
@@ -1268,7 +1269,7 @@ export async function createApp(db) {
     return u;
   };
   app.get('/api/admin/users', wrap(async (req, res) => {
-    const uid = await needOwner(req);
+    const uid = await needAdmin(req);
     const qq = String(req.query.q || '').trim().slice(0, 40);
     const rows = await db.query(`SELECT u.id, u.username, u.display_name, u.created_at, u.is_admin, u.blocked_at, u.blocked_reason,
       (SELECT max(s.end_ms) FROM study_sessions s WHERE s.user_id = u.id) AS last_study,
@@ -1278,17 +1279,17 @@ export async function createApp(db) {
       (SELECT count(*)::int FROM group_members gm WHERE gm.user_id = u.id) AS groups
       FROM users u WHERE ($1 = '' OR u.username ILIKE $2 OR u.display_name ILIKE $2) ORDER BY u.created_at DESC LIMIT 200`, [qq, `%${qq}%`]);
     res.json({
-      now: clock(), me: uid,
+      now: clock(), me: uid, meOwner: isOwnerName((rows.find(r => r.id === uid) || {}).username) || await (async () => { const [m] = await db.query('SELECT username FROM users WHERE id = $1', [uid]); return isOwnerName(m && m.username); })(),
       users: rows.map(r => ({
         id: r.id, username: r.username, displayName: r.display_name, joined: r.created_at,
         admin: isAdminRow(r), blocked: !!r.blocked_at, blockedReason: r.blocked_reason || '',
-        protectedUser: isProtected(r), lastAt: Math.max(Number(r.last_study) || 0, Number(r.last_group) || 0, Number(r.last_dm) || 0, Number(r.last_login) || 0),
+        protectedUser: isProtected(r), owner: isOwnerName(r.username), lastAt: Math.max(Number(r.last_study) || 0, Number(r.last_group) || 0, Number(r.last_dm) || 0, Number(r.last_login) || 0),
         groups: r.groups || 0,
       })),
     });
   }));
   app.post('/api/admin/block', wrap(async (req, res) => {
-    const uid = await needOwner(req);
+    const uid = await needAdmin(req);
     const u = await adminUser(req.body.username);
     if (isOwnerName(u.username)) throw new HttpError(403, 'صاحب التطبيق محدش يقدر يعمل فيه حاجة.');
     if (u.id === uid) throw bad('مينفعش تحظر نفسك.');
@@ -1302,8 +1303,9 @@ export async function createApp(db) {
     res.json({ ok: true, message: 'الحساب اتحظر.' });
   }));
   app.post('/api/admin/unblock', wrap(async (req, res) => {
-    await needOwner(req);
+    await needAdmin(req);
     const u = await adminUser(req.body.username);
+    if (isOwnerName(u.username)) throw new HttpError(403, 'صاحب التطبيق محدش يقدر يعمل فيه حاجة.');
     await db.query('UPDATE users SET blocked_at = NULL, blocked_reason = NULL, blocked_by = NULL WHERE id = $1', [u.id]);
     res.json({ ok: true, message: 'الحساب اشتغل تاني.' });
   }));
