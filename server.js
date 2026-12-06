@@ -114,6 +114,9 @@ const saveState = (ctx) => ctx.q(`UPDATE user_state SET data = $2 WHERE user_id 
 const ENV_LIST = (name, dflt) => new Set(String(process.env[name] ?? dflt).toLowerCase().split(',').map(x => x.trim()).filter(Boolean));
 const ADMIN_ENV = ENV_LIST('ADMIN_USERNAMES', '');
 const PROTECTED_ENV = ENV_LIST('PROTECTED_USERNAMES', 'ahmed');
+// The owner is the one account that holds every admin power. Nobody else can change it.
+const OWNER_ENV = ENV_LIST('OWNER_USERNAMES', 'ahmed');
+const isOwnerName = n => OWNER_ENV.has(String(n ?? '').toLowerCase());
 
 async function buildView(ctx, { mine }) {
   const { q, state, days, tz, today, now, user, streak } = ctx;
@@ -138,7 +141,7 @@ async function buildView(ctx, { mine }) {
   const tasks = mine ? (await q('SELECT id, title, due_at, done_at FROM tasks WHERE user_id = $1 AND deleted_at IS NULL ORDER BY (done_at IS NOT NULL), due_at', [user.id])).map(t => ({ id: Number(t.id), title: t.title, dueAt: Number(t.due_at), done: !!t.done_at })) : [];
   const view = {
     now, tz, today, nextBoundary: nb,
-    user: { username: user.username, displayName: user.display_name, joined: user.created_at, photoV: Number(user.photo_v) || 0, admin: !!user.is_admin || ADMIN_ENV.has(String(user.username).toLowerCase()) },
+    user: { username: user.username, displayName: user.display_name, joined: user.created_at, photoV: Number(user.photo_v) || 0, admin: !!user.is_admin || ADMIN_ENV.has(String(user.username).toLowerCase()) || isOwnerName(user.username), owner: isOwnerName(user.username) },
     running: state.run ? { since: state.run, subject: state.subject } : null,
     todayMs: days.get(today)?.ms || 0,
     allMs: [...days.values()].reduce((a, d) => a + d.ms, 0),
@@ -231,12 +234,19 @@ export async function createApp(db) {
     if (r.blocked_at) throw new HttpError(403, 'حسابك موقوف. كلم إدارة التطبيق.');
     return r.user_id;
   }
-  const isAdminRow = u => !!u && (u.is_admin === true || ADMIN_ENV.has(String(u.username).toLowerCase()));
+  const isAdminRow = u => !!u && (u.is_admin === true || ADMIN_ENV.has(String(u.username).toLowerCase()) || isOwnerName(u.username));
   const isProtected = u => !!u && PROTECTED_ENV.has(String(u.username).toLowerCase());
   async function needAdmin(req) {
     const uid = await needUser(req);
     const [u] = await db.query('SELECT username, is_admin FROM users WHERE id = $1', [uid]);
     if (!isAdminRow(u)) throw new HttpError(403, 'الصفحة دي للإدارة بس.');
+    return uid;
+  }
+  // Every admin action is owner-only, checked on the server for each request.
+  async function needOwner(req) {
+    const uid = await needUser(req);
+    const [u] = await db.query('SELECT username FROM users WHERE id = $1', [uid]);
+    if (!u || !isOwnerName(u.username)) throw new HttpError(403, 'الصلاحيات دي لصاحب التطبيق بس.');
     return uid;
   }
   function setSession(req, res, token, maxAgeMs) {
@@ -1222,7 +1232,7 @@ export async function createApp(db) {
     return u;
   };
   app.get('/api/admin/users', wrap(async (req, res) => {
-    const uid = await needAdmin(req);
+    const uid = await needOwner(req);
     const qq = String(req.query.q || '').trim().slice(0, 40);
     const rows = await db.query(`SELECT u.id, u.username, u.display_name, u.created_at, u.is_admin, u.blocked_at, u.blocked_reason,
       (SELECT max(s.end_ms) FROM study_sessions s WHERE s.user_id = u.id) AS last_study,
@@ -1242,8 +1252,9 @@ export async function createApp(db) {
     });
   }));
   app.post('/api/admin/block', wrap(async (req, res) => {
-    const uid = await needAdmin(req);
+    const uid = await needOwner(req);
     const u = await adminUser(req.body.username);
+    if (isOwnerName(u.username)) throw new HttpError(403, 'صاحب التطبيق محدش يقدر يعمل فيه حاجة.');
     if (u.id === uid) throw bad('مينفعش تحظر نفسك.');
     if (isAdminRow(u)) throw bad('مينفعش تحظر أدمن تاني. شيل صلاحية الأدمن الأول.');
     if (isProtected(u)) throw bad('الحساب ده محمي ومينفعش يتحظر.');
@@ -1255,26 +1266,24 @@ export async function createApp(db) {
     res.json({ ok: true, message: 'الحساب اتحظر.' });
   }));
   app.post('/api/admin/unblock', wrap(async (req, res) => {
-    await needAdmin(req);
+    await needOwner(req);
     const u = await adminUser(req.body.username);
     await db.query('UPDATE users SET blocked_at = NULL, blocked_reason = NULL, blocked_by = NULL WHERE id = $1', [u.id]);
     res.json({ ok: true, message: 'الحساب اشتغل تاني.' });
   }));
   app.post('/api/admin/role', wrap(async (req, res) => {
-    const uid = await needAdmin(req);
+    const uid = await needOwner(req);
     const u = await adminUser(req.body.username);
     const on = !!req.body.admin;
+    if (isOwnerName(u.username)) throw new HttpError(403, 'صاحب التطبيق محدش يقدر يغيّر دوره.');
     if (!on && u.id === uid) throw bad('مينفعش تشيل صلاحية الأدمن من نفسك.');
-    if (!on) {
-      const [{ n }] = await db.query('SELECT count(*)::int AS n FROM users WHERE is_admin = TRUE');
-      if (n <= 1 && isAdminRow(u)) throw bad('لازم يفضل أدمن واحد على الأقل.');
-    }
     await db.query('UPDATE users SET is_admin = $2 WHERE id = $1', [u.id, on]);
     res.json({ ok: true, message: on ? 'بقى أدمن.' : 'شيلنا صلاحية الأدمن.' });
   }));
   app.post('/api/admin/logout', wrap(async (req, res) => {
-    await needAdmin(req);
+    await needOwner(req);
     const u = await adminUser(req.body.username);
+    if (isOwnerName(u.username)) throw new HttpError(403, 'صاحب التطبيق محدش يقدر يعمل فيه حاجة.');
     await db.query('DELETE FROM auth_tokens WHERE user_id = $1', [u.id]);
     res.json({ ok: true, message: 'طلعناه من كل الأجهزة.' });
   }));
