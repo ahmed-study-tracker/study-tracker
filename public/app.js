@@ -275,12 +275,14 @@ function pushCard() {
 }
 function accountPage() {
   const v = S.view, U = S.ui;
+  const cur = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
   const link = `${location.origin}/u/${encodeURIComponent(v.user.username)}`;
   return `<section class="card"><h2>حسابي</h2><p class="note">اسم المستخدم: <b dir="ltr">${esc(v.user.username)}</b></p>
     <div class="callout public"><b>ملفك عام</b>أي حد يفتح اللينك ده يشوف مذاكرتك: <a href="/u/${encodeURIComponent(v.user.username)}" data-link dir="ltr">${esc(link)}</a><div class="actions"><button class="small" data-action="copylink" data-v="${esc(link)}">انسخ اللينك</button></div></div>
     <div class="photobox">${v.user.photoV ? `<img class="pimg" src="/api/photo/${encodeURIComponent(v.user.username)}?v=${v.user.photoV}" alt="صورتك" width="96" height="96">` : '<div class="pimg ph" aria-hidden="true">📷</div>'}<div><b>صورة البروفايل</b><p class="note">بتظهر لكل الناس: في ملفك، وقايمة الناس، والجروبات والشات.</p><div class="actions"><label class="btn small" for="photo-file">${v.user.photoV ? 'غيّر الصورة' : 'اختار صورة'}</label><input id="photo-file" class="vh" type="file" accept="image/*" data-photo="1">${v.user.photoV ? '<button class="small ghost" data-action="rmphoto">شيل الصورة</button>' : ''}</div></div></div>
     <form data-form="name"><label class="f" for="dn">الاسم اللي بيظهر للناس</label><input id="dn" type="text" name="displayName" maxlength="30" value="${esc(v.user.displayName)}"><div class="actions"><button class="primary" type="submit">احفظ الاسم</button></div></form></section>
   <section class="card"><h2>الإشعارات</h2>${pushCard()}</section>
+  <section class="card"><h2>المظهر</h2><div class="choices seg"><button data-action="theme" data-v="dark" aria-pressed="${cur === 'dark'}">داكن</button><button data-action="theme" data-v="light" aria-pressed="${cur === 'light'}">فاتح</button></div><p class="note">الاختيار بيتحفظ على الجهاز ده بس. الوضع الداكن هو الأصلي.</p></section>
   <section class="card"><h2>نسخة احتياطية</h2><p class="note">بياناتك متخزنة على السيرفر وبتظهر على أي جهاز تدخل منه. دي نسخة إضافية على ملف، وبنفس شكل نسخة الصفحة القديمة، فتقدر ترجّع بيها بيانات الصفحة القديمة.</p>
     <div class="actions"><a class="btn" href="/api/export" download="study-backup.json">نزّل نسخة احتياطية</a></div>
     <p class="note">للاسترجاع: الصق النص هنا. الاسترجاع بيحط النسخة مكان بياناتك الحالية، وبياناتك الحالية بتتحفظ في السيرفر قبلها ومبتتمسحش.</p>
@@ -792,6 +794,14 @@ document.addEventListener('click', async e => {
     case 'noforgot': U.forgot = false; U.err = ''; return render();
     case 'copyrc': try { await navigator.clipboard.writeText(U.recovery); toast('اتنسخ الكود.'); } catch { toast(U.recovery); } return;
     case 'rcdone': U.recovery = null; go(S.route.name === 'join' ? location.pathname : '/'); return;
+    case 'theme': {
+      const t = d.v === 'light' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', t);
+      try { localStorage.setItem('theme', t); } catch {}
+      const meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute('content', t === 'light' ? '#f4efec' : '#070b16');
+      return render();
+    }
     case 'tasknew': U.taskForm = true; render(); window.scrollTo(0, 0); return;
     case 'taskclose': U.taskForm = false; render(); return;
     case 'taskdone': return void act('/api/tasks/done', { id: Number(d.id), done: d.done === '1' });
