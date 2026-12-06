@@ -82,3 +82,16 @@ export function streakStats(dayMs, today, targetMs, seedDay) {
 export const STREAK_TIERS = 6;
 export const streakTier = current => Math.max(0, Math.min(STREAK_TIERS, Math.floor(current / 10)));
 export const hourIn = (ms, tz) => +parts(ms, tz).hour;
+
+// Character energy: how consistently the last n days hit the daily target (0-100).
+export function energyOf(days, today, targetMs, n = 7) {
+  const t = Number(targetMs) || 0;
+  if (t <= 0) return 0;
+  let sum = 0;
+  for (let i = 0; i < n; i++) {
+    const k = keyAdd(today, -i);
+    const ms = days && typeof days.get === 'function' ? ((days.get(k) || {}).ms || 0) : 0;
+    sum += Math.min(t, ms);
+  }
+  return Math.max(0, Math.min(100, Math.round((sum / (n * t)) * 100)));
+}
