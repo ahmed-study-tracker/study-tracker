@@ -95,3 +95,58 @@ export function energyOf(days, today, targetMs, n = 7) {
   }
   return Math.max(0, Math.min(100, Math.round((sum / (n * t)) * 100)));
 }
+
+// ---- quiz: build multiple-choice questions from a text the user typed ----
+// No AI, no external service: it blanks a key word in one of the user's own
+// sentences and offers three other words from the same text as distractors,
+// so every question is answerable from the page it came from.
+const QUIZ_STOP = new Set(('من في على عن الى إلى مع هذا هذه ذلك تلك التي الذي اللي كان كانت يكون تكون ثم لكن أو او ان أن إن ما لا لم لن قد كل بعض عند بين حتى كما هو هي هم انا أنا انت أنت نحن مثل غير بعد قبل جدا أيضاً ايضا ولا وما وهو وهي وهو ده دي كده').split(/\s+/));
+const BARE = /^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu;
+const cleanWord = w => String(w).replace(BARE, '');
+const hash32 = str => { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; };
+const rngOf = seed => { let x = seed || 1; return () => { x ^= x << 13; x >>>= 0; x ^= x >> 17; x ^= x << 5; x >>>= 0; return x / 4294967296; }; };
+export function quizSentences(text) {
+  return String(text ?? '')
+    .replace(/\r/g, '')
+    .split(/[.!?؟؛\n۔]+/)
+    .map(s => s.replace(/[ \t]+/g, ' ').trim())
+    .filter(Boolean);
+}
+function shuffle(list, rnd) {
+  const a = list.slice();
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
+}
+// Returns [{ q, options, answer, word }]. Same text always gives the same quiz.
+export function makeQuestions(text, opts = {}) {
+  const count = Math.max(1, Math.min(20, Number(opts.count) || 8));
+  const sentences = quizSentences(text);
+  const words = sentences.flatMap(s => s.split(' ')).map(cleanWord).filter(w => w.length >= 3);
+  const freq = new Map();
+  for (const w of words) freq.set(w, (freq.get(w) || 0) + 1);
+  const pool = [...freq.keys()].filter(w => !QUIZ_STOP.has(w));
+  const out = [];
+  const used = new Set();
+  for (const sentence of sentences) {
+    if (out.length >= count) break;
+    const tokens = sentence.split(' ');
+    if (tokens.length < 6) continue;
+    const cands = tokens
+      .map((raw, i) => ({ raw, w: cleanWord(raw), i }))
+      .filter(x => x.w.length >= 4 && !QUIZ_STOP.has(x.w) && freq.get(x.w) === 1 && !used.has(x.w))
+      .sort((a, b) => b.w.length - a.w.length);
+    if (!cands.length) continue;
+    const pick = cands[0];
+    const others = pool
+      .filter(w => w !== pick.w && w.length >= 3 && Math.abs(w.length - pick.w.length) <= 3)
+      .sort((a, b) => hash32(pick.w + a) - hash32(pick.w + b))
+      .slice(0, 3);
+    if (others.length < 3) continue;
+    const rnd = rngOf(hash32(sentence + '|' + pick.w));
+    const options = shuffle([pick.w, ...others], rnd);
+    const q = tokens.map((t, i) => (i === pick.i ? '______' : t)).join(' ');
+    out.push({ q, options, answer: options.indexOf(pick.w), word: pick.w });
+    used.add(pick.w);
+  }
+  return out;
+}
