@@ -5,6 +5,20 @@ html, body { margin:0; background:var(--page); color:var(--ink); font-family: "S
 .loading { text-align:center; padding:60px 0; color:var(--ink2); }
 header.top { position:sticky; top:0; z-index:5; background:var(--page); display:flex; align-items:center; justify-content:space-between; gap:10px; padding:12px 0 10px; border-bottom:1px solid var(--hair); margin-bottom:12px; }
 header.top h1 { font-size:20px; margin:0; }
+
+/* ----- brand wordmark: رفيق ----- */
+@font-face { font-family:'RafeeqMark'; src:url('/fonts/rafeeq.woff2') format('woff2'); font-weight:700; font-style:normal; font-display:swap; }
+h1.brand { display:flex; align-items:flex-start; gap:6px; margin:0; font-weight:700; }
+h1.brand .lock { display:flex; flex-direction:column; align-items:flex-start; line-height:1; }
+h1.brand .wm { font-family:'RafeeqMark','Noto Kufi Arabic',system-ui,sans-serif; font-weight:700; font-size:24px; line-height:1.1; letter-spacing:.01em; padding-bottom:.30em; }
+h1.brand .wm-en { font-family:ui-sans-serif,system-ui,'Segoe UI',sans-serif; font-weight:600; font-size:7px; letter-spacing:.30em; text-transform:uppercase; color:var(--ink2); margin-top:0; }
+h1.brand .mark { width:12px; height:12px; flex:none; margin-top:5px; }
+h1.brand-lg { justify-content:center; gap:9px; }
+h1.brand-lg .mark { width:18px; height:18px; margin-top:8px; }
+h1.brand-lg .wm { font-size:40px; }
+h1.brand-lg .wm-en { font-size:9px; letter-spacing:.36em; }
+html[data-theme="dark"] h1.brand .wm-en { color:#7d8db3; }
+
 .chip { background:var(--green-bg); border:1px solid var(--green-line); border-radius:999px; padding:2px 12px; font-weight:700; white-space:nowrap; }
 nav.tabs { position:fixed; bottom:0; left:0; right:0; background:#fff; border-top:1px solid var(--hair); display:flex; justify-content:center; z-index:6; padding-bottom:env(safe-area-inset-bottom); }
 nav.tabs .in { display:flex; width:100%; max-width:720px; }
@@ -108,7 +122,7 @@ html[data-theme="light"] {
 /* A: dark tech (only when the dark theme is on) */
 html[data-theme="dark"], html[data-theme="dark"] body { background: radial-gradient(900px 500px at 85% -10%, rgba(124,58,237,.28), transparent 60%), radial-gradient(700px 500px at -10% 30%, rgba(34,211,238,.14), transparent 60%), #070b16 fixed; }
 html[data-theme="dark"] header.top { background: rgba(7,11,22,.72); backdrop-filter: blur(14px); border-bottom:1px solid #1b2540; }
-html[data-theme="dark"] header.top h1 { letter-spacing:.02em; background:linear-gradient(90deg,#22d3ee,#a78bfa); -webkit-background-clip:text; background-clip:text; color:transparent; }
+html[data-theme="dark"] h1.brand .wm { background:linear-gradient(90deg,#22d3ee,#a78bfa); -webkit-background-clip:text; background-clip:text; color:transparent; }
 html[data-theme="dark"] .chip { color:#67e8f9; box-shadow:0 0 14px rgba(34,211,238,.35); }
 html[data-theme="dark"] nav.tabs { background:rgba(10,15,30,.86); backdrop-filter: blur(14px); border-top:1px solid #1b2540; }
 html[data-theme="dark"] nav.tabs a[aria-current="page"] { color:#22d3ee; box-shadow: inset 0 3px 0 #22d3ee; text-shadow:0 0 12px rgba(34,211,238,.7); }
