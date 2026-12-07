@@ -7,7 +7,7 @@ self.addEventListener('activate', event => event.waitUntil(self.clients.claim())
 self.addEventListener('push', event => {
   let d = {};
   try { d = event.data ? event.data.json() : {}; } catch (e) { d = { body: event.data ? event.data.text() : '' }; }
-  event.waitUntil(self.registration.showNotification(d.title || 'عداد المذاكرة', {
+  event.waitUntil(self.registration.showNotification(d.title || 'رفيق', {
     body: d.body || '',
     tag: d.tag || undefined,
     dir: 'rtl',
