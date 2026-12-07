@@ -997,3 +997,22 @@ test('character in danger: pushes at 11, 18 and 23 only while it can still die',
   assert.equal(mine(), before, 'notifications off means no push');
   setSkew(0);
 });
+
+test('the app is named رفيق in the manifest, the page title and the header', async () => {
+  const r = await new Client().get('/manifest.webmanifest');
+  assert.equal(r.status, 200);
+  assert.equal(r.json.name, 'رفيق');
+  assert.equal(r.json.short_name, 'رفيق');
+  assert.ok(r.json.icons.some(i => i.src === '/icons/icon-192.png' && i.sizes === '192x192'));
+  assert.ok(r.json.icons.some(i => i.purpose === 'maskable'));
+  const { readFile } = await import('node:fs/promises');
+  const html = await readFile(new URL('../public/index.html', import.meta.url), 'utf8');
+  assert.match(html, /<title>رفيق<\/title>/);
+  const app = await readFile(new URL('../public/app.js', import.meta.url), 'utf8');
+  assert.ok(app.includes('<span class="wm">رفيق</span>'));
+  assert.ok(!app.includes('عداد المذاكرة'));
+  const sw = await readFile(new URL('../public/sw.js', import.meta.url), 'utf8');
+  assert.ok(sw.includes("d.title || 'رفيق'"));
+  const { default: ICONS } = await import('../icons.js');
+  for (const k of ['apple-touch-icon.png', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png']) assert.ok(ICONS[k] && ICONS[k].length > 1000, k);
+});
