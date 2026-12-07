@@ -1,5 +1,6 @@
 import express from 'express';
 import ICONS from './icons.js';
+import FONT from './font.js';
 import { mountCalls } from './callroom.js';
 import crypto from 'node:crypto';
 import path from 'node:path';
@@ -1100,12 +1101,19 @@ export async function createApp(db) {
     res.setHeader('Cache-Control', 'no-cache');
     res.sendFile(path.join(__dirname, 'public', 'sw.js'));
   });
+  // Wordmark font, kept in code so the deploy stays text-only.
+  const fontBuf = Buffer.from(FONT, 'base64');
+  app.get('/fonts/rafeeq.woff2', (req, res) => {
+    res.setHeader('Content-Type', 'font/woff2');
+    res.setHeader('Cache-Control', 'public, max-age=604800');
+    res.send(fontBuf);
+  });
   const iconBufs = Object.fromEntries(Object.entries(ICONS).map(([k, v]) => [k, Buffer.from(v, 'base64')]));
   app.get('/manifest.webmanifest', (req, res) => {
     res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
     res.setHeader('Cache-Control', 'public, max-age=3600');
     res.send(JSON.stringify({
-      name: 'عداد المذاكرة', short_name: 'المذاكرة', lang: 'ar', dir: 'rtl',
+      name: 'رفيق', short_name: 'رفيق', lang: 'ar', dir: 'rtl',
       id: '/', start_url: '/', scope: '/', display: 'standalone',
       background_color: '#070b16', theme_color: '#070b16',
       icons: [
