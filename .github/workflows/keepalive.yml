@@ -1,10 +1,10 @@
-# Wakes the free Render instance shortly before the character-in-danger
-# reminders (11:00, 18:00 and 23:00 Cairo time, winter and summer offsets)
-# so the server is awake when the hour starts.
+# Keeps the free Render instance awake all day so scheduled reminders
+# (character danger pushes at 11:00, 18:00, 23:00 Cairo) and requests never
+# wait for a cold start. Runs every 5 minutes, UTC.
 name: keepalive
 on:
   schedule:
-    - cron: '50 8,9,15,16,20,21 * * *'
+    - cron: '*/5 * * * *'
   workflow_dispatch:
 jobs:
   ping:
