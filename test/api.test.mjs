@@ -944,7 +944,7 @@ test('quiz: text engine, photo route (stubbed Gemini), fallbacks', async () => {
   if (saved) process.env.GEMINI_API_KEY = saved;
 });
 
-test('character in danger: pushes at 11, 18 and 23 only while it can still die', async () => {
+test('character food reminders: pushes at 11, 18 and 23 while the day can still be saved', async () => {
   setSkew(0);
   const petPushes = () => pushSent.filter(p => p.payload && p.payload.tag === 'pet-danger');
   const hourNow = () => +new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', hour: '2-digit', hourCycle: 'h23' }).format(Date.now());
@@ -970,24 +970,29 @@ test('character in danger: pushes at 11, 18 and 23 only while it can still die',
   at(11);
   await fedUser.post('/api/manual', { hours: 2, minutes: 0, dayOffset: 0 });
   for (const fid of ['meat', 'chicken', 'bread']) { const r = await fedUser.post('/api/feed', { id: fid }); if (r.json && r.json.view && r.json.view.pet.fedToday) break; }
-  await app.locals.sweepPetDanger();
-  const first = petPushes().filter(p => p.ids.length === 1);
-  assert.equal(first.length, 1, 'only the character that can still die is warned (the fed one and the healthy one are not)');
-  const ids = new Set(first.map(p => p.ids[0]));
   const [{ id: idA }] = await db.query('SELECT id FROM users WHERE username = $1', ['petdie1']);
   const [{ id: idOk }] = await db.query('SELECT id FROM users WHERE username = $1', ['petok1']);
-  assert.ok(ids.has(idA), 'the character that can die is warned');
-  assert.ok(!ids.has(idOk), 'a healthy character is not warned');
-  assert.equal(first.find(p => p.ids[0] === idA).payload.url, '/character');
-  const n11 = petPushes().length;
+  const [{ id: idFed }] = await db.query('SELECT id FROM users WHERE username = $1', ['petfed1']);
+  const mineOf = id => petPushes().filter(p => p.ids.includes(id));
   await app.locals.sweepPetDanger();
-  assert.equal(petPushes().length, n11, 'same slot never repeats');
+  assert.equal(mineOf(idA).length, 1, 'the character that would die is warned at 11:00');
+  assert.equal(mineOf(idOk).length, 1, 'a character that has not eaten yet is reminded before it can die');
+  assert.equal(mineOf(idFed).length, 0, 'a fed character gets nothing');
+  const pushA = mineOf(idA)[0];
+  const pushOk = mineOf(idOk)[0];
+  assert.equal(pushA.payload.url, '/character');
+  assert.match(pushA.payload.title, /هتموت/, 'the one that would die gets the death warning');
+  assert.doesNotMatch(pushOk.payload.title, /هتموت/, 'a first missed day is a nudge, not a death warning');
+  assert.match(pushOk.payload.body, /90/, 'the reminder says how much food is still owed');
+  await app.locals.sweepPetDanger();
+  assert.equal(mineOf(idA).length, 1, 'same slot never repeats');
+  assert.equal(mineOf(idOk).length, 1, 'same slot never repeats');
   at(18);
   await app.locals.sweepPetDanger();
-  assert.ok(petPushes().filter(p => p.ids[0] === idA).length === 2, 'second push at 18:00');
+  assert.equal(mineOf(idA).length, 2, 'second push at 18:00');
   at(23);
   await app.locals.sweepPetDanger();
-  assert.ok(petPushes().filter(p => p.ids[0] === idA).length === 3, 'third push at 23:00');
+  assert.equal(mineOf(idA).length, 3, 'third push at 23:00');
   // notifications off: nothing
   await a.post('/api/push/settings', { on: false });
   setSkew(0); setSkew(24 * 3600000 + (11 - hourNow()) * 3600000);
