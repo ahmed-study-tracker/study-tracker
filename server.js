@@ -933,12 +933,16 @@ export async function createApp(db) {
   if (streakTimer.unref) streakTimer.unref();
   app.locals.sweepStreak = sweepStreak; // tests call this instead of waiting a minute
 
-  // ----- character in danger -----
-  // If the character already missed a day of food (strikes = 1) and has not been
-  // fed enough today, the next study-day close kills it. Three pushes a day at
-  // 11:00, 18:00 and 23:00 (the user's own timezone) say so. A sleeping free
-  // instance can wake late, so a slot still counts for 3 hours after its start.
-  // The user row remembers the last slot that was handled, so it never repeats.
+  // ----- character food reminders -----
+  // Three pushes a day at 11:00, 18:00 and 23:00 (the user's own timezone) remind
+  // the user to feed the character while the study day can still be saved: the day
+  // closes at 05:00 and a day short of FOOD_TARGET costs a strike. A slot only
+  // speaks up when today's food is still short of the target, so a fed character
+  // never gets a message. The hours left before the close set the tone: a nudge
+  // while there is time, urgency in the last stretch, and the death warning once
+  // the coming close would really kill it (strikes >= 1). A sleeping free instance
+  // can wake late, so a slot still counts for 3 hours after its start. The user row
+  // remembers the last slot handled, so each slot sends at most one message.
   const PET_SLOTS = [11, 18, 23];
   async function sweepPetDanger() {
     try {
@@ -955,11 +959,22 @@ export async function createApp(db) {
         const ctx = await loadUser(db.query, r.id, now);
         if (!ctx) continue;
         const pet = ctx.state.pet;
-        const fed = pet.meals.filter(m => m[0] === ctx.today).reduce((a, m) => a + m[2], 0) >= FOOD_TARGET;
-        if (!(pet.strikes >= 1) || fed) continue;
+        const foodToday = pet.meals.filter(m => m[0] === ctx.today).reduce((a, m) => a + m[2], 0);
+        const missing = FOOD_TARGET - foodToday;
+        if (missing <= 0) continue; // fed today: the character is fine, stay quiet
+        const hoursLeft = Math.max(1, Math.round((nextBoundary(now, tz) - now) / 3600000));
+        const hours = hoursLeft === 1 ? 'ساعة' : hoursLeft === 2 ? 'ساعتين' : hoursLeft <= 10 ? `${hoursLeft} ساعات` : `${hoursLeft} ساعة`;
+        const need = `ناقصها ${missing} من ${FOOD_TARGET}`;
+        const when = `فاضل ${hours} على قفل اليوم`;
+        const deadly = pet.strikes >= 1;
+        const late = hoursLeft <= 6;
         await push.send([r.id], {
-          title: 'الشخصية هتموت!',
-          body: 'لسه ما أكلتهاش النهاردة. لو اليوم خلص من غير أكل هتموت وكل اللي اشتريته هيضيع. أكّلها دلوقتي.',
+          title: deadly ? 'الشخصية هتموت!' : late ? 'الشخصية جعانة ومفيش وقت' : 'الشخصية جعانة',
+          body: deadly
+            ? `${need}. لو اليوم خلص كده هتموت وكل اللي اشتريته هيضيع. ${when}، أكّلها دلوقتي.`
+            : late
+              ? `${need} و${when}. لو خلص كده صحتها هتنزل النص. أكّلها قبل ما الوقت يخلص.`
+              : `${need} و${when}. كمّلها قبل ما اليوم يخلص عشان ما تتعاقبش.`,
           url: '/character', tag: 'pet-danger',
         });
       }
