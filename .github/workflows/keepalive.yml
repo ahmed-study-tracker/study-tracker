@@ -1,10 +1,13 @@
-# Wakes the free Render instance just before the character reminder slots
-# (11:00, 18:00 and 23:00 Cairo, winter and summer offsets) so the pushes go out
-# on time. It no longer pings all day: a constant ping kept the Neon database
-# awake around the clock, and the free plan's compute allowance is monthly.
+# Wakes the free Render instance before the character reminder slots
+# (11:00, 18:00 and 23:00 Cairo, winter and summer offsets) and keeps it awake
+# in between, so the instance never spins down.
+# Keep the every-5-minutes ping until the database fix is deployed: while Neon's
+# monthly compute allowance is used up, a spun-down instance cannot open a new
+# database connection and the app would stay down until the allowance resets.
 name: keepalive
 on:
   schedule:
+    - cron: '*/5 * * * *'
     - cron: '50 8,9,15,16,20,21 * * *'
   workflow_dispatch:
 jobs:
