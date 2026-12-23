@@ -205,6 +205,12 @@ function readCookie(req, name) {
 
 export async function createApp(db) {
   const app = express();
+  // The free Neon plan bills compute time, and each sweep below is a database query
+  // running every minute. Outside the hours a reminder can actually go out, the timer
+  // skips the query entirely so the database can sleep instead of being woken all day.
+  // The sweeps keep their own rules; this only decides when they are allowed to run.
+  const ALERT_HOURS = new Set([11, 12, 13, 18, 19, 20, 23, 0, 1, 2, 3, 4]);
+  const inAlertWindow = now => ALERT_HOURS.has(hourIn(now, DEFAULT_TZ));
   const push = createPush({ query: (sql, params) => db.query(sql, params) });
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
@@ -880,7 +886,7 @@ export async function createApp(db) {
       }
     } catch {}
   }
-  const nudgeTimer = setInterval(() => { void sweepNudges(); }, 60000);
+  const nudgeTimer = setInterval(() => { if (inAlertWindow(clock())) void sweepNudges(); }, 60000);
   if (nudgeTimer.unref) nudgeTimer.unref();
   app.locals.sweepNudges = sweepNudges; // tests call this instead of waiting a minute
 
@@ -898,7 +904,7 @@ export async function createApp(db) {
       }
     } catch {}
   }
-  const taskTimer = setInterval(() => { void sweepTasks(); }, 60000);
+  const taskTimer = setInterval(() => { if (inAlertWindow(clock())) void sweepTasks(); }, 60000);
   if (taskTimer.unref) taskTimer.unref();
   app.locals.sweepTasks = sweepTasks; // tests call this instead of waiting a minute
 
@@ -933,7 +939,7 @@ export async function createApp(db) {
       }
     } catch {}
   }
-  const streakTimer = setInterval(() => { void sweepStreak(); }, 60000);
+  const streakTimer = setInterval(() => { if (inAlertWindow(clock())) void sweepStreak(); }, 60000);
   if (streakTimer.unref) streakTimer.unref();
   app.locals.sweepStreak = sweepStreak; // tests call this instead of waiting a minute
 
@@ -984,7 +990,7 @@ export async function createApp(db) {
       }
     } catch {}
   }
-  const petTimer = setInterval(() => { void sweepPetDanger(); }, 60000);
+  const petTimer = setInterval(() => { if (inAlertWindow(clock())) void sweepPetDanger(); }, 60000);
   if (petTimer.unref) petTimer.unref();
   app.locals.sweepPetDanger = sweepPetDanger; // tests call this instead of waiting a minute
   app.get('/api/push/state', wrap(async (req, res) => {
