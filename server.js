@@ -355,7 +355,11 @@ export async function createApp(db) {
     res.json(out);
   });
 
-  app.get('/api/health', wrap(async (req, res) => { await db.query('select 1'); res.json({ ok: true }); }));
+  // Liveness only: this must never touch the database. The free Neon plan counts
+  // every wake-up as compute time, and a keepalive ping that queries Postgres kept
+  // the database awake around the clock. A static reply still proves the web
+  // process is up, which is all the keepalive and uptime checks need.
+  app.get('/api/health', (req, res) => { res.json({ ok: true }); });
   app.get('/api/me', wrap(async (req, res) => {
     const uid = await authUser(req);
     if (!uid) return res.status(401).json({ error: 'مش مسجل دخول.' });
