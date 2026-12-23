@@ -1,11 +1,10 @@
-# Safety-net pings for the free Render instance. UptimeRobot already checks
-# the site every 5 minutes; these GitHub pings are the backup.
-# The fixed times land just before the character danger slots
-# (11:00, 18:00, 23:00 Cairo, winter and summer offsets).
+# Wakes the free Render instance just before the character reminder slots
+# (11:00, 18:00 and 23:00 Cairo, winter and summer offsets) so the pushes go out
+# on time. It no longer pings all day: a constant ping kept the Neon database
+# awake around the clock, and the free plan's compute allowance is monthly.
 name: keepalive
 on:
   schedule:
-    - cron: '*/5 * * * *'
     - cron: '50 8,9,15,16,20,21 * * *'
   workflow_dispatch:
 jobs:
